@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Análise de agachamento</title>
+<meta name="claude:search" content="Protótipo de análise de movimento do agachamento livre. O professor ou o aluno grava duas vistas, lateral e frontal, e a página marca as articulações, colore os segmentos em verde, amarelo e vermelho e dá uma nota de 0 a 100 por repetição. Mostra hipóteses de causa, pendências para o professor e um relatório simplificado para o aluno.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f5f2,#111412);--panel:light-dark(#ffffff,#1b201c);--ink:light-dark(#151a16,#eef1ec);--soft:light-dark(#5b645d,#a3ada5);
+--line:light-dark(#dde1db,#2c332d);--brand:light-dark(#0f5f3a,#4fd18b);--brand-ink:light-dark(#ffffff,#0b1a11);
+--g:#1fa35b;--y:#e8a400;--r:#e0352b;--field:light-dark(#ffffff,#141814)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;margin:0 0 .4em}
+h1{font-size:clamp(32px,6vw,46px)}h2{font-size:28px}h3{font-size:21px}
+header{background:var(--brand);color:var(--brand-ink);padding:14px 16px}
+header .in{max-width:1100px;margin:auto;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header b{font-family:"Barlow Condensed",sans-serif;font-size:24px;letter-spacing:.2px}
+header small{opacity:.85}
+main{max-width:1100px;margin:auto;padding:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
+button,.btn{font:600 16px Barlow,sans-serif;min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.pri,.btn.pri{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+label{display:block;font-weight:600;margin:10px 0 4px}
+input,select,textarea{font:16px Barlow,sans-serif;width:100%;min-height:44px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--ink)}
+textarea{min-height:70px}
+.muted{color:var(--soft)}.small{font-size:14px}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-weight:600;font-size:14px;color:#fff}
+.z0{background:var(--g)}.z1{background:var(--y);color:#1d1600}.z2{background:var(--r)}.zn{background:var(--soft)}
+.big{font-family:"Barlow Condensed",sans-serif;font-size:64px;line-height:1}
+.list{list-style:none;padding:0;margin:0}
+.list li{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px}
+.tabs button{flex:none}.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.stage{position:relative;background:#0b0d0c;border-radius:12px;overflow:hidden;touch-action:none}
+.stage video,.stage canvas{display:block;width:100%;height:auto}
+.stage canvas.ov{position:absolute;inset:0;height:100%}
+.reps{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.reps button{min-width:72px}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:14px;color:var(--soft);font-weight:600}
+.check li{justify-content:flex-start}
+.bar{height:10px;border-radius:6px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--brand)}
+.note{border-left:4px solid var(--y);padding:8px 12px;background:light-dark(#fff8e1,#2a2410);border-radius:6px}
+.hyp{border:1px solid var(--line);border-radius:10px;padding:12px;margin:8px 0}
+.hyp .row button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.scroll{overflow-x:auto}
+.steps{padding-left:20px}.steps li{margin:4px 0}
+@media(max-width:600px){table{font-size:14px}.big{font-size:52px}.notas th:nth-child(2),.notas td:nth-child(2){display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="in"><div><b>Análise de agachamento</b> <small>protótipo de teste</small></div><small id="who">Carregando…</small></div></header>
+<main id="app"><div class="card"><h2>Carregando o protótipo…</h2><p class="muted">Preparando a página.</p></div></main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

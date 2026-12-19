@@ -12,11 +12,12 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const STEP = 1 / 15;          // 15 quadros analisados por segundo
 const MAXDUR = 30;            // até 30 s por gravação
+const ALT = 0.875;            // distância maléolo–nariz em fração da altura
 
 // Pontos guardados (índices do MediaPipe) e sua posição no vetor compacto
 const KEEP = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
 const P = { nose: 0, lsh: 1, rsh: 2, lel: 3, rel: 4, lwr: 5, rwr: 6, lhip: 7, rhip: 8, lkn: 9, rkn: 10, lank: 11, rank: 12, lhe: 13, rhe: 14, lft: 15, rft: 16 };
-const PNAME = ['nariz', 'ombro E', 'ombro D', 'cotovelo E', 'cotovelo D', 'punho E', 'punho D', 'quadril E', 'quadril D', 'joelho E', 'joelho D', 'tornozelo E', 'tornozelo D', 'calcanhar E', 'calcanhar D', 'ponta do pé E', 'ponta do pé D'];
+const PNAME = ['nariz', 'ombro E', 'ombro D', 'cotovelo E', 'cotovelo D', 'punho E', 'punho D', 'quadril E', 'quadril D', 'joelho E', 'joelho D', 'maléolo E', 'maléolo D', 'calcanhar E', 'calcanhar D', 'ponta do pé E', 'ponta do pé D'];
 
 const OBJ = {
   nenhum: { nome: 'Sem objetivo informado' },
@@ -231,6 +232,27 @@ function findReps(y, hgt) {
   return reps;
 }
 
+// Tempos da repetição pela altura do quadril: descida, pausa no fundo, subida e velocidade de subida
+const r2 = n => Math.round(n * 100) / 100;
+function tempos(y, base, reps, ri, s, frames) {
+  const r = reps[ri], n = frames.length, dep = y[r.b] - base;
+  if (!(dep > 0)) return null;
+  const d = i => (y[i] - base) / dep, t = i => frames[clamp(i, 0, n - 1)].t;
+  const lo = ri ? reps[ri - 1].b : 0, hi = ri < reps.length - 1 ? reps[ri + 1].b : n - 1;
+  let i0 = r.b; while (i0 > lo && d(i0 - 1) > 0.05) i0--;
+  let i1 = r.b; while (i1 < hi && d(i1 + 1) > 0.05) i1++;
+  let p0 = r.b, p1 = r.b; while (p0 > i0 && d(p0 - 1) > 0.97) p0--; while (p1 < i1 && d(p1 + 1) > 0.97) p1++;
+  const sub = t(i1 + 1) - t(p1), desc = t(p0) - t(i0 - 1), pausa = t(p1) - t(p0);
+  let vp = 0; for (let i = Math.max(1, p1); i <= Math.min(n - 2, i1); i++) vp = Math.max(vp, (y[i - 1] - y[i + 1]) / (t(i + 1) - t(i - 1) || 1));
+  return { desc: r1(desc), pausa: r1(pausa), sub: r1(sub), vm: r2(dep * 0.92 * s / 100 / (sub || 1)), vp: r2(vp * s / 100), desl: r0(dep * s) };
+}
+function resumoVel(reps) {
+  const v = reps.map(r => r.tempo).filter(Boolean); if (!v.length) return null;
+  const m = k => r1(v.reduce((x, y) => x + y[k], 0) / v.length);
+  const best = Math.max(...v.map(x => x.vm)), last = v[v.length - 1].vm;
+  return { desc: m('desc'), pausa: m('pausa'), sub: m('sub'), vm: r2(v.reduce((x, y) => x + y.vm, 0) / v.length), perda: v.length > 1 && best > 0 ? r0((best - last) / best * 100) : 0 };
+}
+
 function zone(val, g, y) { return val <= g ? 0 : val <= y ? 1 : 2; }
 function zscore(val, g, y) {
   if (val <= g) return g > 0 ? 100 - 10 * (val / g) : 100;
@@ -247,14 +269,14 @@ function checklist(view, expected) {
   const dr = det.length / n;
   add('Aluno detectado', dr > 0.9 ? 'ok' : dr > 0.6 ? 'aviso' : 'falha', `${r0(dr * 100)}% dos quadros`);
   const vis = f => k => f.p[k * 3 + 2];
-  const fullOk = det.filter(f => { const v = vis(f); return v(P.nose) > 0.5 && Math.max(v(P.lhe), v(P.rhe), v(P.lft), v(P.rft)) > 0.5 && f.p.filter((_, i) => i % 3 === 1).every(y => y > 0.005 && y < 0.995); }).length / (det.length || 1);
+  const fullOk = det.filter(f => { const v = vis(f); return v(P.nose) > 0.5 && Math.max(v(P.lank), v(P.rank), v(P.lft), v(P.rft)) > 0.5 && f.p.filter((_, i) => i % 3 === 1).every(y => y > 0.005 && y < 0.995); }).length / (det.length || 1);
   add('Corpo inteiro visível', fullOk > 0.9 ? 'ok' : fullOk > 0.7 ? 'aviso' : 'falha', fullOk > 0.9 ? 'cabeça e pés aparecem' : 'cabeça ou pés saem do quadro em parte do vídeo');
   const multi = F.filter(f => f.n > 1).length / n;
   add('Uma pessoa só', multi < 0.1 ? 'ok' : 'aviso', multi < 0.1 ? 'nenhuma outra pessoa ou reflexo' : `outra pessoa ou reflexo em ${r0(multi * 100)}% dos quadros; o app seguiu a pessoa maior`);
   const ratios = det.map(f => { const x = k => f.p[k * 3] * view.w, y = k => f.p[k * 3 + 1] * view.h; const tor = Math.hypot((x(P.lsh) + x(P.rsh)) / 2 - (x(P.lhip) + x(P.rhip)) / 2, (y(P.lsh) + y(P.rsh)) / 2 - (y(P.lhip) + y(P.rhip)) / 2); return Math.abs(x(P.lsh) - x(P.rsh)) / (tor || 1); });
   const rt = med(ratios), got = rt < 0.3 ? 'lateral' : rt > 0.45 ? 'frontal' : 'diagonal';
   add('Ângulo da câmera', got === expected ? 'ok' : 'falha', got === expected ? `vista ${expected} confirmada` : `parece vista ${got}; esta gravação deveria ser ${expected}`);
-  const hs = det.map(f => (Math.max(f.p[P.lhe * 3 + 1], f.p[P.rhe * 3 + 1]) - f.p[P.nose * 3 + 1]) / 0.91);
+  const hs = det.map(f => (Math.max(f.p[P.lank * 3 + 1], f.p[P.rank * 3 + 1]) - f.p[P.nose * 3 + 1]) / ALT);
   const fr = med(hs);
   add('Enquadramento', fr >= 0.55 && fr <= 0.9 ? 'ok' : 'aviso', `corpo ocupa ${r0(fr * 100)}% da altura${fr < 0.55 ? ': aproxime' : fr > 0.9 ? ': afaste' : ''}`);
   const L = med(view.light.map(l => l.all)), back = med(view.light.map(l => l.out != null && l.inn != null ? l.out - l.inn : NaN));
@@ -275,23 +297,23 @@ function analyzeLateral(view, a) {
   const T = track(view), n = view.frames.length;
   const vs = s => [P[s + 'hip'], P[s + 'kn'], P[s + 'ank']].reduce((t, k) => t + T[k].v.reduce((x, y) => x + y, 0), 0);
   const sd = vs('l') >= vs('r') ? 'l' : 'r';
-  const K = { sh: P[sd + 'sh'], hip: P[sd + 'hip'], kn: P[sd + 'kn'], ank: P[sd + 'ank'], he: P[sd + 'he'], ft: P[sd + 'ft'] };
+  const K = { sh: P[sd + 'sh'], hip: P[sd + 'hip'], kn: P[sd + 'kn'], ank: P[sd + 'ank'], ft: P[sd + 'ft'] };
   const hipY = T[K.hip].y;
-  const hgtPx = med(view.frames.map((_, i) => (T[K.he].y[i] - T[P.nose].y[i]))) / 0.91;
+  const hgtPx = med(view.frames.map((_, i) => (T[K.ank].y[i] - T[P.nose].y[i]))) / ALT;
   const reps = findReps(hipY, hgtPx);
   const st = standingIdx(reps, n);
   const stand = sel => med(st.map(sel));
-  const hPx = stand(i => T[K.he].y[i] - T[P.nose].y[i]) / 0.91 || hgtPx;
+  const hPx = stand(i => T[K.ank].y[i] - T[P.nose].y[i]) / ALT || hgtPx;
   const s = (Number(a.altura) || 165) / hPx;   // cm por pixel
   const knee = [], hip = [], trunk = [], tibia = [], heel = [], barDx = [];
   for (let i = 0; i < n; i++) {
-    const sh = pt(T, K.sh, i), hp = pt(T, K.hip, i), kn = pt(T, K.kn, i), an = pt(T, K.ank, i), he = pt(T, K.he, i), ft = pt(T, K.ft, i);
+    const sh = pt(T, K.sh, i), hp = pt(T, K.hip, i), kn = pt(T, K.kn, i), an = pt(T, K.ank, i), ft = pt(T, K.ft, i);
     knee.push(180 - angAt(hp, kn, an));
     hip.push(180 - angAt(sh, hp, kn));
     trunk.push(incl(hp, sh));
     tibia.push(incl(an, kn));
-    heel.push(ft[1] - he[1]);
-    barDx.push(sh[0] - (he[0] + ft[0]) / 2);
+    heel.push((ft[1] - an[1]) / 0.75);            // tornozelo sobe ~75% do que o calcanhar sobe
+    barDx.push(sh[0] - (an[0] + 0.35 * (ft[0] - an[0])));   // meio do pé estimado a partir do maléolo
   }
   const heelBase = stand(i => heel[i]), barBase = stand(i => barDx[i]), hipStand = stand(i => hipY[i]);
   const heelCm = heel.map(h => Math.max(0, (h - heelBase) * s));
@@ -320,7 +342,7 @@ function analyzeLateral(view, a) {
       const tz = zone(Math.abs(trunk[i] - tibia[i]), 10 + allow, 20 + allow);
       zones[i] = { trunk: Math.max(tz, i >= i85 && i <= b ? zone(Math.max(0, trunk[i] - trunk[i85]), 10, 20) : 0), shin: tz, foot: zone(heelCm[i], 1, 2) };
     }
-    return { idx: ri, s: i0, b, e: i1, t: [view.frames[i0].t, view.frames[b].t, view.frames[i1].t], kneeMax: r0(knee[b]), hipMax: r0(hip[b]), kneeSC: r0(knee[sc]), tSC: view.frames[sc].t, C };
+    return { idx: ri, s: i0, b, e: i1, t: [view.frames[i0].t, view.frames[b].t, view.frames[i1].t], kneeMax: r0(knee[b]), hipMax: r0(hip[b]), kneeSC: r0(knee[sc]), tSC: view.frames[sc].t, C, tempo: tempos(hipY, hipStand, reps, ri, s, view.frames) };
   });
   return { reps: out, side: sd, scale: s, zones, series: { knee, hipY }, allow };
 }
@@ -329,14 +351,14 @@ function analyzeFrontal(view, a) {
   const T = track(view), n = view.frames.length;
   const midHipX = i => (T[P.lhip].x[i] + T[P.rhip].x[i]) / 2;
   const hipY = T[P.lhip].y.map((y, i) => (y + T[P.rhip].y[i]) / 2);
-  const hgtPx = med(view.frames.map((_, i) => ((T[P.lhe].y[i] + T[P.rhe].y[i]) / 2 - T[P.nose].y[i]))) / 0.91;
+  const hgtPx = med(view.frames.map((_, i) => ((T[P.lank].y[i] + T[P.rank].y[i]) / 2 - T[P.nose].y[i]))) / ALT;
   const reps = findReps(hipY, hgtPx);
   const st = standingIdx(reps, n);
-  const hPx = med(st.map(i => ((T[P.lhe].y[i] + T[P.rhe].y[i]) / 2 - T[P.nose].y[i]))) / 0.91 || hgtPx;
+  const hPx = med(st.map(i => ((T[P.lank].y[i] + T[P.rank].y[i]) / 2 - T[P.nose].y[i]))) / ALT || hgtPx;
   const s = (Number(a.altura) || 165) / hPx;
   const valg = (i, sd) => { const m = midHipX(i); return Math.max(0, (Math.abs(T[P[sd + 'ft']].x[i] - m) - Math.abs(T[P[sd + 'kn']].x[i] - m)) * s); };
   const shift = i => midHipX(i) - (T[P.lank].x[i] + T[P.rank].x[i]) / 2;
-  const sh0 = med(st.map(shift));
+  const sh0 = med(st.map(shift)), hipStand = med(st.map(i => hipY[i]));
   const zones = new Array(n).fill(null);
   const out = reps.map((r, ri) => {
     const w = []; for (let i = Math.max(r.s, r.b - 3); i <= Math.min(r.e, r.b + 3); i++) w.push(i);
@@ -347,36 +369,45 @@ function analyzeFrontal(view, a) {
       7: crit(7, hs, 2, 4, { un: 'cm', info: `quadril desloca para a ${shift(r.b) - sh0 > 0 ? 'direita da imagem' : 'esquerda da imagem'}` })
     };
     for (let i = r.s; i <= r.e; i++) zones[i] = { l: zone(valg(i, 'l'), 1.5, 3.5), r: zone(valg(i, 'r'), 1.5, 3.5), hip: zone(Math.abs(shift(i) - sh0) * s, 2, 4) };
-    return { idx: ri, s: r.s, b: r.b, e: r.e, t: [view.frames[r.s].t, view.frames[r.b].t, view.frames[r.e].t], C, L: r1(L), R: r1(R) };
+    return { idx: ri, s: r.s, b: r.b, e: r.e, t: [view.frames[r.s].t, view.frames[r.b].t, view.frames[r.e].t], C, L: r1(L), R: r1(R), tempo: tempos(hipY, hipStand, reps, ri, s, view.frames) };
   });
   return { reps: out, scale: s, zones };
 }
 
+// Nota por vista: cada vista é uma gravação separada, com as suas próprias repetições.
+// Nota final = média ponderada das vistas pelo peso dos critérios disponíveis em cada uma (lateral 70, frontal 30).
 function analyze(a) {
-  const R = { lat: null, fro: null, reps: [], faltam: [] };
+  const R = { lat: null, fro: null, V: {}, faltam: [] };
   if (a.views?.lateral?.frames?.length) R.lat = analyzeLateral(a.views.lateral, a); else R.faltam.push('vista lateral');
   if (a.views?.frontal?.frames?.length) R.fro = analyzeFrontal(a.views.frontal, a); else R.faltam.push('vista frontal');
   if (a.objetivo === 'dor') R.faltam.push('critério 1, que fica com o professor em caso de dor ou adaptação');
   else if (!(OBJ[a.objetivo]?.min || a.objetivo === 'forca')) R.faltam.push('objetivo do agachamento (critério 1)');
-  const nl = R.lat?.reps.length || 0, nf = R.fro?.reps.length || 0, nr = Math.max(nl, nf);
-  for (let i = 0; i < nr; i++) {
-    const C = {};
-    if (nl) Object.assign(C, R.lat.reps[Math.min(i, nl - 1)].C);
-    if (nf) Object.assign(C, R.fro.reps[Math.min(i, nf - 1)].C);
-    let sw = 0, ss = 0;
-    for (const c of Object.values(C)) { sw += CR[c.id].peso; ss += CR[c.id].peso * c.score; }
-    const auto = sw ? r0(ss / sw) : null;
-    const ov = a.ajustes?.[i];
-    R.reps.push({ i, C, auto, nota: ov?.nota ?? auto, ajuste: ov || null, parcial: R.faltam.length > 0, lat: nl ? R.lat.reps[Math.min(i, nl - 1)] : null, fro: nf ? R.fro.reps[Math.min(i, nf - 1)] : null });
+  let sw = 0, ss = 0;
+  for (const [k, src] of [['lateral', R.lat], ['frontal', R.fro]]) {
+    if (!src) continue;
+    const reps = src.reps.map((x, i) => {
+      let w = 0, t = 0; for (const c of Object.values(x.C)) { w += CR[c.id].peso; t += CR[c.id].peso * c.score; }
+      const auto = w ? r0(t / w) : null, ov = a.ajustes?.[k + '-' + i];
+      return { i, vista: k, C: x.C, auto, nota: ov?.nota ?? auto, ajuste: ov || null, src: x, tempo: x.tempo };
+    });
+    const ns = reps.map(r => r.nota).filter(Number.isFinite);
+    const peso = CRIT.filter(c => c.vista === k && reps.some(r => r.C[c.id])).reduce((x, c) => x + c.peso, 0);
+    const nota = ns.length ? r0(ns.reduce((x, y) => x + y, 0) / ns.length) : null;
+    R.V[k] = { reps, nota, peso, queda: ns.length > 1 ? ns[0] - ns[ns.length - 1] : 0, vel: resumoVel(reps) };
+    if (nota != null && peso) { sw += peso; ss += peso * nota; }
   }
-  const ns = R.reps.map(r => r.nota).filter(Number.isFinite);
-  R.media = ns.length ? r0(ns.reduce((x, y) => x + y, 0) / ns.length) : null;
-  R.queda = ns.length > 1 ? ns[0] - ns[ns.length - 1] : 0;
+  const ks = Object.keys(R.V).filter(k => R.V[k].nota != null && R.V[k].peso);
+  ks.forEach((k, j) => { R.V[k].pct = j < ks.length - 1 ? r0(R.V[k].peso / sw * 100) : 100 - ks.slice(0, -1).reduce((x, q) => x + R.V[q].pct, 0); });
+  for (const k in R.V) R.V[k].pct ??= 0;
+  R.media = sw ? r0(ss / sw) : null;
+  R.nreps = Math.max(0, ...Object.values(R.V).map(v => v.reps.length));
   R.media_crit = {};
-  for (const c of CRIT) { const v = R.reps.map(r => r.C[c.id]).filter(Boolean); if (v.length) R.media_crit[c.id] = { score: r0(v.reduce((x, y) => x + y.score, 0) / v.length), zone: Math.max(...v.map(x => x.zone)) }; }
+  for (const c of CRIT) { const v = (R.V[c.vista]?.reps || []).map(r => r.C[c.id]).filter(Boolean); if (v.length) R.media_crit[c.id] = { score: r0(v.reduce((x, y) => x + y.score, 0) / v.length), zone: Math.max(...v.map(x => x.zone)) }; }
   R.achados = CRIT.filter(c => R.media_crit[c.id] && R.media_crit[c.id].score < 90).map(c => c.id);
+  R.velV = R.V.lateral?.vel ? 'lateral' : R.V.frontal?.vel ? 'frontal' : null;
   return R;
 }
+const rv = (R, k) => R.V[k]?.reps || [];
 const zc = n => n == null ? 'zn' : n >= 90 ? 'z0' : n >= 60 ? 'z1' : 'z2';
 
 // ---------- dados (guardados neste aparelho) ----------
@@ -391,7 +422,8 @@ async function connect() {
   catch (e) { S.dbErro = 'Este navegador não deixou guardar dados: as análises somem ao recarregar a página.'; }
   S.cap.ready = true; render();
 }
-async function salvar(a) {
+async function salvar(a, manter) {
+  if (!manter) a.alterado = Date.now();
   S.analises[a.id] = a;
   try { await IDB.put(JSON.parse(JSON.stringify(a))); return true; }
   catch (e) { S.dbErro = 'Não foi possível guardar: ' + (e?.message || e); return false; }
@@ -411,6 +443,14 @@ function pacote(a, tipo) {
   if (tipo === 'relatorio') delete dados.pend;
   return new File([JSON.stringify({ formato: FMT, tipo, analise: dados })], `${tipo}-${slug(a.nome)}-${new Date(a.criado).toISOString().slice(0, 10)}.json`, { type: 'application/json' });
 }
+// Cópia completa (com etapas, notas e plano) para abrir a mesma análise em outro aparelho do professor
+async function arquivosCopia(list) {
+  const dados = list.map(a => { const { dono, ...d } = a; return d; });
+  const nome = list.length === 1 ? `copia-${slug(list[0].nome)}-${new Date(list[0].criado).toISOString().slice(0, 10)}.json` : `copia-${list.length}-analises-${new Date().toISOString().slice(0, 10)}.json`;
+  const files = [new File([JSON.stringify({ formato: FMT, tipo: 'copia', analises: dados })], nome, { type: 'application/json' })];
+  for (const a of list) for (const k of ['lateral', 'frontal']) { try { const v = await IDB.getVideo(a.id + ':' + k); if (v) files.push(new File([v], `${a.id}-${k}${extDe(v)}`, { type: v.type || 'video/mp4' })); } catch (e) {} }
+  return files;
+}
 async function compartilhar(files, titulo) {
   try { if (navigator.canShare?.({ files })) { await navigator.share({ files, title: titulo }); return 'ok'; } }
   catch (e) { if (e?.name === 'AbortError') return 'cancelado'; }
@@ -426,6 +466,16 @@ async function importar(files) {
   for (const f of js) {
     try {
       const o = JSON.parse(await f.text());
+      if (o?.formato === FMT && o.tipo === 'copia' && Array.isArray(o.analises)) {
+        if (S.mode !== 'prof') { msgs.push(f.name + ': cópia de análises é para o modo professor.'); continue; }
+        for (const a of o.analises) {
+          const old = S.analises[a.id];
+          if (old && (old.alterado || 0) >= (a.alterado || 0)) { msgs.push(`${a.nome || 'Análise'}: este aparelho já tinha a versão mais recente.`); continue; }
+          a.dono = 'prof'; await salvar(a, true); n++;
+          for (const k of ['lateral', 'frontal']) { const v = vids.find(x => x.name.includes(a.id + '-' + k)); if (v) await IDB.putVideo(a.id + ':' + k, v).catch(() => {}); }
+        }
+        continue;
+      }
       if (o?.formato !== FMT || !o.analise?.id) { msgs.push(f.name + ': arquivo não reconhecido.'); continue; }
       if (S.mode === 'prof' && o.tipo !== 'envio') { msgs.push(f.name + ': este arquivo é um relatório para o aluno.'); continue; }
       if (S.mode === 'aluno' && o.tipo !== 'relatorio') { msgs.push(f.name + ': este arquivo é para o professor.'); continue; }
@@ -436,7 +486,7 @@ async function importar(files) {
       for (const k of ['lateral', 'frontal']) { const v = vids.find(x => x.name.includes(a.id + '-' + k)); if (v) await IDB.putVideo(a.id + ':' + k, v).catch(() => {}); }
     } catch (e) { msgs.push(f.name + ': ' + (e?.message || e)); }
   }
-  S.msg = [n ? (S.mode === 'prof' ? `${n} gravação(ões) do aluno importada(s), pronta(s) para revisar.` : 'Relatório importado.') : '', ...msgs].filter(Boolean).join(' ');
+  S.msg = [n ? (S.mode === 'prof' ? `${n} análise(s) importada(s).` : 'Relatório importado.') : '', ...msgs].filter(Boolean).join(' ');
   render();
 }
 const extDe = f => (f.name.match(/\.\w+$/)?.[0] || (f.type.includes('quicktime') ? '.mov' : '.mp4')).toLowerCase();
@@ -461,10 +511,11 @@ function telaProf() {
   const L = lista();
   const rev = L.filter(a => a.status === 'revisar');
   const row = a => { const R = safeAnalyze(a); return `<li><div><b>${esc(a.nome || 'Aluno sem nome')}</b><br><span class="muted small">${new Date(a.criado).toLocaleString('pt-BR')} · ${a.origem === 'aluno' ? 'gravado pelo aluno' : 'gravado pelo professor'} · ${a.status === 'aprovada' ? 'aprovada' : 'aguardando revisão'}</span></div><div class="row"><span class="pill ${zc(R?.media)}">${R?.media ?? '–'}</span><button data-act="abrir" data-id="${esc(a.id)}">Abrir</button></div></li>`; };
-  return `<section class="card"><div class="row" style="justify-content:space-between"><div><h1>Análises</h1><p class="muted">Agachamento livre · duas vistas por análise</p></div><div class="row"><button class="pri" data-act="nova">Nova análise</button><label class="btn" style="margin:0">Importar arquivo do aluno<input type="file" id="imp" accept=".json,application/json,video/*" multiple hidden></label>${trocaModo()}</div></div>${aviso()}
+  return `<section class="card"><div class="row" style="justify-content:space-between"><div><h1>Análises</h1><p class="muted">Agachamento livre · duas vistas por análise</p></div><div class="row"><button class="pri" data-act="nova">Nova análise</button><label class="btn" style="margin:0">Importar arquivo<input type="file" id="imp" accept=".json,application/json,video/*" multiple hidden></label>${L.length ? '<button data-act="copiar">Levar tudo para outro aparelho</button>' : ''}${trocaModo()}</div></div>${aviso()}
   ${rev.length ? `<p class="note"><b>${rev.length} análise${rev.length > 1 ? 's' : ''} para revisar.</b> Confira a detecção, responda às pendências e aprove o relatório do aluno.</p>` : ''}
   ${L.length ? `<ul class="list">${L.map(row).join('')}</ul>` : '<p>Nenhuma análise ainda. Toque em <b>Nova análise</b> e grave as vistas lateral e frontal.</p>'}</section>
-  <section class="card small muted"><h3>Como testar</h3><ol class="steps"><li>Nova análise: preencha nome, altura e objetivo.</li><li>Grave a vista lateral e depois a frontal, seguindo o guia de cada uma.</li><li>Antes de ver a nota do app, anote a sua nota para cada repetição.</li><li>Compare, corrija pontos se precisar e responda às pendências.</li><li>Para testar o modo aluno, abra esta mesma página no celular dela e toque em <b>Usar como aluno</b>.</li></ol></section>`;
+  <section class="card small muted"><h3>Como testar</h3><ol class="steps"><li>Nova análise: preencha nome, altura e objetivo.</li><li>Grave a vista lateral e depois a frontal, seguindo o guia de cada uma.</li><li>Antes de ver a nota do app, anote a sua nota para cada repetição.</li><li>Compare, corrija pontos se precisar e responda às pendências.</li><li>Para testar o modo aluno, abra esta mesma página no celular dela e toque em <b>Usar como aluno</b>.</li></ol>
+  <h3>Celular e notebook</h3><p>Os dados ficam no aparelho onde foram gravados. Para continuar no notebook: toque em <b>Levar para outro aparelho</b>, envie os arquivos para você mesmo (WhatsApp Web, Google Drive ou e-mail) e, no notebook, use <b>Importar arquivo</b> selecionando o .json e os vídeos juntos. Para voltar ao celular, faça o mesmo no sentido contrário: a versão mais recente prevalece.</p></section>`;
 }
 
 function telaAluno() {
@@ -552,7 +603,7 @@ function exerciciosDe(a) { const p = planoDe(a); return [...p.ex, ...String(p.ex
 function opcoesPlano(R) { const o = []; for (const id of R.achados) for (const t of HIP[id].estr) if (!/^Nenhum teste/.test(t) && !o.includes(t)) o.push(t); return o; }
 
 function faltaEtapa(a, R, k) {
-  if (k === 'pontos') return R.reps.length ? [] : ['nenhuma repetição foi detectada; grave de novo'];
+  if (k === 'pontos') return R.nreps ? [] : ['nenhuma repetição foi detectada; grave de novo'];
   if (k === 'notas') return OBJ_OK.includes(a.objetivo) ? [] : ['escolha o objetivo do agachamento'];
   if (k === 'pend') { const n = pendAbertas(a, R); return n ? [`marque ${n} hipótese${n > 1 ? 's' : ''} como confirmada, descartada ou não testada`] : []; }
   if (k === 'plano') {
@@ -575,44 +626,55 @@ function telaAnalise() {
   const body = k === 'pontos' ? etapaPontos(a, R) : k === 'notas' ? etapaNotas(a, R) : k === 'pend' ? etapaPend(a, R) : k === 'plano' ? etapaPlano(a, R) : etapaRel(a, R);
   const foot = k === 'rel' ? '' : `<div class="card row foot"><button data-act="etapa" data-i="${S.etapa - 1}" ${S.etapa ? '' : 'disabled'}>Etapa anterior</button><button class="pri" data-act="confirmar" data-k="${k}">Confirmar e seguir</button><span class="small muted">${a.etapas?.[k] ? 'Etapa já confirmada; confirme de novo se mudou algo.' : `Etapa ${S.etapa + 1} de ${ETAPAS.length}. Só avança com tudo preenchido.`}</span></div>${S.faltou ? `<p class="note" role="alert">Falta: ${esc(S.faltou)}.</p>` : ''}`;
   return `<section class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h1>${esc(a.nome || 'Aluno')}</h1><p class="muted">${new Date(a.criado).toLocaleString('pt-BR')} · ${esc(a.altura)} cm · ${a.origem === 'aluno' ? 'gravado pelo aluno' : 'gravado pelo professor'}${a.status === 'aprovada' ? ' · <b>aprovada</b>' : ''}</p></div>
-  <div class="row" style="align-items:flex-start"><div style="text-align:right"><div class="big">${R.media ?? '–'}</div><span class="pill ${zc(R.media)}">${R.faltam.length ? 'nota parcial' : 'nota da série'}</span></div><button data-act="home">Sair</button></div></div>${aviso()}</section>
+  <div class="row" style="align-items:flex-start"><div style="text-align:right"><div class="big">${R.media ?? '–'}</div><span class="pill ${zc(R.media)}">${R.faltam.length ? 'nota final parcial' : 'nota final'}</span><p class="small muted" style="margin:4px 0 0;max-width:260px">${notaComposta(R)}</p></div><div class="row"><button data-act="copiar" data-id="${esc(a.id)}">Levar para outro aparelho</button><button data-act="home">Sair</button></div></div></div>${aviso()}</section>
   ${stepper}${body}${foot}`;
 }
 
-function repButtons(R) {
-  if (!R.reps.length) return '<p class="note">Nenhuma repetição detectada. Confira se o aluno agachou de verdade e se o corpo inteiro aparece.</p>';
-  return `<div class="reps">${R.reps.map(r => `<button data-act="rep" data-rep="${r.i}" aria-pressed="${S.rep === r.i}" style="${S.rep === r.i ? 'outline:3px solid var(--ink)' : ''}">Rep ${r.i + 1} <span class="pill ${zc(r.nota)}">${r.nota ?? '–'}</span></button>`).join('')}</div>`;
+function vistaAtual(a) { const has = x => a.views?.[x]; const k = S.vista && has(S.vista) ? S.vista : has('lateral') ? 'lateral' : 'frontal'; S.vista = k; return k; }
+function vistaTabs(a, k) { return `<div class="tabs" style="margin:0">${['lateral', 'frontal'].filter(x => a.views?.[x]).map(x => `<button aria-selected="${x === k}" data-act="vista" data-v="${x}">Vista ${x}</button>`).join('')}</div>`; }
+function repButtons(R, k) {
+  const rr = rv(R, k);
+  if (!rr.length) return `<p class="note">Nenhuma repetição detectada na vista ${k}. Confira se o aluno agachou de verdade e se o corpo inteiro aparece.</p>`;
+  return `<div class="reps">${rr.map(r => `<button data-act="rep" data-rep="${r.i}" aria-pressed="${S.rep === r.i}" style="${S.rep === r.i ? 'outline:3px solid var(--ink)' : ''}">Rep ${r.i + 1} <span class="pill ${zc(r.nota)}">${r.nota ?? '–'}</span></button>`).join('')}</div>`;
 }
+function notaComposta(R) {
+  const L = R.V.lateral, F = R.V.frontal;
+  return [L && `lateral <b>${L.nota ?? '–'}</b> (peso ${L.pct}%, média de ${L.reps.length} rep.)`, F && `frontal <b>${F.nota ?? '–'}</b> (peso ${F.pct}%, média de ${F.reps.length} rep.)`].filter(Boolean).join(' + ');
+}
+function velTxt(t) { return t ? `descida ${fmt(t.desc)} s · pausa ${fmt(t.pausa)} s · subida ${fmt(t.sub)} s · velocidade média de subida ${fmt(t.vm)} m/s (pico ${fmt(t.vp)})` : 'sem dados de tempo'; }
+const fmt = n => String(n).replace('.', ',');
 
 function etapaPontos(a, R) {
-  const has = x => a.views?.[x];
-  const k = S.vista && has(S.vista) ? S.vista : has('lateral') ? 'lateral' : 'frontal';
-  S.vista = k;
+  const k = vistaAtual(a);
   const chk = a.views[k]?.check || [];
   return `<section class="card"><h2>1. Confira se os pontos estão nas articulações</h2>
   <p class="small muted">Assista à série. Se um ponto sair da articulação, toque em <b>Corrigir pontos</b> e arraste-o no quadro mais baixo da repetição.</p>
-  <div class="row" style="justify-content:space-between"><div class="tabs" style="margin:0">${['lateral', 'frontal'].filter(has).map(x => `<button aria-selected="${x === k}" data-act="vista" data-v="${x}">Vista ${x}</button>`).join('')}</div>
+  <div class="row" style="justify-content:space-between">${vistaTabs(a, k)}
   <div class="row"><label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="soesq" style="width:auto;min-height:0" ${S.soEsq ? 'checked' : ''}> Só esqueleto (com grade)</label><button data-act="fix" aria-pressed="${!!S.fix}">${S.fix ? 'Voltar a assistir' : 'Corrigir pontos'}</button></div></div>
   <div class="stage" id="stage" style="margin-top:10px"><video id="vid" playsinline muted></video><canvas class="ov" id="ov"></canvas></div>
-  ${S.fix ? `<p class="small" style="margin-top:10px">Quadro mais baixo da repetição ${Math.min(S.rep, Math.max(0, R.reps.length - 1)) + 1}. A correção vale para 0,4 s antes e depois, e a nota é recalculada.</p><p class="small muted" id="fixmsg">${a.correcoes ? `${a.correcoes} correção(ões) feitas nesta análise.` : 'Nenhuma correção feita.'}</p>`
+  ${S.fix ? `<p class="small" style="margin-top:10px">Quadro mais baixo da repetição ${Math.min(S.rep, Math.max(0, rv(R, k).length - 1)) + 1} da vista ${k}. A correção vale para 0,4 s antes e depois, e a nota é recalculada.</p><p class="small muted" id="fixmsg">${a.correcoes ? `${a.correcoes} correção(ões) feitas nesta análise.` : 'Nenhuma correção feita.'}</p>`
     : `<div class="row" style="margin-top:10px"><button id="playbtn">Reproduzir</button><button data-act="lento">Velocidade ${S.lento ? '0,5x' : '1x'}</button><input type="range" id="seek" min="0" max="1000" value="0" style="flex:1" aria-label="Posição no vídeo"></div>`}
-  ${repButtons(R)}<p class="small muted">Verde: dentro do ideal. Amarelo: aceitável. Vermelho: fora do padrão. Na vista lateral aparecem só os pontos do lado voltado para a câmera.</p>
+  ${repButtons(R, k)}<p class="small muted">Cada vista é uma gravação separada, com as suas próprias repetições e a sua própria nota. Verde: dentro do ideal. Amarelo: aceitável. Vermelho: fora do padrão. Na vista lateral aparecem só os pontos do lado voltado para a câmera.</p>
   ${chk.length ? `<h3>Qualidade da gravação (vista ${k})</h3><div class="row">${chk.map(i => `<span class="pill ${i.st === 'ok' ? 'z0' : i.st === 'aviso' ? 'z1' : 'z2'}">${esc(i.nome)}</span>`).join('')}</div>` : ''}</section>`;
 }
 
 function etapaNotas(a, R) {
   const sel = `<label for="a-obj">Objetivo do agachamento (obrigatório)</label><select id="a-obj"><option value="" ${OBJ_OK.includes(a.objetivo) ? '' : 'selected'} disabled>Escolha o objetivo…</option>${OBJ_OK.map(k => `<option value="${k}" ${a.objetivo === k ? 'selected' : ''}>${esc(OBJ[k].nome)}</option>`).join('')}</select>`;
-  if (!R.reps.length) return `<section class="card"><h2>2. Objetivo e notas</h2>${sel}${repButtons(R)}</section>`;
-  const r = R.reps[Math.min(S.rep, R.reps.length - 1)], lr = r.lat;
-  return `<section class="card"><h2>2. Objetivo e notas</h2><div class="grid2"><div>${sel}<p class="small muted">${OBJ_OK.includes(a.objetivo) ? `Faixa de amplitude: ${esc(OBJ[a.objetivo].txt)}.` : 'O objetivo define a amplitude ideal (critério 1).'}</p></div><div>${svgReps(R)}</div></div>
+  const k = vistaAtual(a), rr = rv(R, k), V = R.V[k];
+  const comp = `<div class="composta"><p style="margin:0"><b>Nota final ${R.media ?? '–'}</b> = ${notaComposta(R)}</p><p class="small muted" style="margin:4px 0 0">Cada vista tem a sua nota (média das repetições daquela gravação). O peso de cada vista é a soma dos pesos dos seus critérios.</p></div>`;
+  if (!rr.length) return `<section class="card"><h2>2. Objetivo e notas</h2>${sel}${comp}${vistaTabs(a, k)}${repButtons(R, k)}</section>`;
+  const r = rr[Math.min(S.rep, rr.length - 1)], lr = k === 'lateral' ? r.src : null;
+  return `<section class="card"><h2>2. Objetivo e notas</h2><div class="grid2"><div>${sel}<p class="small muted">${OBJ_OK.includes(a.objetivo) ? `Faixa de amplitude: ${esc(OBJ[a.objetivo].txt)}.` : 'O objetivo define a amplitude ideal (critério 1).'}</p>${comp}</div>
+  <div>${vistaTabs(a, k)}<h3 style="margin-top:10px">Vista ${k}: nota ${V.nota ?? '–'}</h3>${svgReps(rr)}</div></div>
   ${R.faltam.length ? `<p class="small muted">Faltou: ${esc(R.faltam.join(', '))}. A nota usa só os critérios disponíveis.</p>` : ''}
-  ${repButtons(R)}
-  <div class="grid2"><div><h3>Repetição ${r.i + 1}: ${r.nota ?? '–'} pontos</h3>${lr ? `<p>Amplitude máxima: <b>${lr.kneeMax}°</b> de flexão de joelho<br>Amplitude sem compensação: <b>${lr.kneeSC}°</b>${lr.kneeMax - lr.kneeSC > 8 ? ' <span class="pill z1">ganha amplitude compensando</span>' : ''}</p>` : ''}
-  <p class="small muted">Queda da primeira para a última repetição: ${R.queda > 0 ? R.queda + ' pontos' : 'sem queda'}.</p></div>
-  <div><label for="ov-nota">Corrigir a nota desta repetição (opcional)</label><div class="row"><input id="ov-nota" type="number" min="0" max="100" style="max-width:110px" value="${r.ajuste?.nota ?? ''}" placeholder="${r.auto ?? ''}"><input id="ov-motivo" placeholder="Motivo" value="${esc(r.ajuste?.motivo || '')}"><button data-act="ajuste" data-rep="${r.i}">Salvar</button></div></div></div>
-  <div class="scroll"><table class="notas"><thead><tr><th>Critério</th><th>Vista</th><th>Medida</th><th>Faixa verde / amarela</th><th>Peso</th><th>Nota</th></tr></thead><tbody>
-  ${CRIT.map(c => { const x = r.C[c.id]; return `<tr><td>${esc(c.nome)}${c.baixa ? ' <span class="small muted">(confiança baixa)</span>' : ''}${x?.info ? `<br><span class="small muted">${esc(x.info)}</span>` : ''}</td><td>${c.vista}</td><td>${x ? `${x.val} ${x.un}` : '–'}</td><td class="small">${x ? `até ${r1(x.g)} / até ${r1(x.y)} ${x.un}` : c.id === 1 ? 'informe o objetivo' : 'grave a vista ' + c.vista}</td><td>${c.peso}</td><td>${x ? `<span class="pill z${x.zone}">${x.score}</span>` : '–'}</td></tr>`; }).join('')}
-  </tbody></table></div></section>`;
+  ${repButtons(R, k)}
+  <div class="grid2"><div><h3>Vista ${k}, repetição ${r.i + 1}: ${r.nota ?? '–'} pontos</h3>${lr ? `<p>Amplitude máxima: <b>${lr.kneeMax}°</b> de flexão de joelho<br>Amplitude sem compensação: <b>${lr.kneeSC}°</b>${lr.kneeMax - lr.kneeSC > 8 ? ' <span class="pill z1">ganha amplitude compensando</span>' : ''}</p>` : ''}
+  <p><b>Velocidade:</b> ${velTxt(r.tempo)}${r.tempo ? `; o quadril desceu ${r.tempo.desl} cm` : ''}.</p>
+  <p class="small muted">Queda da primeira para a última repetição nesta vista: ${V.queda > 0 ? V.queda + ' pontos' : 'sem queda'}.${V.vel?.perda ? ` Perda de velocidade de subida: ${V.vel.perda}%.` : ''}</p></div>
+  <div><label for="ov-nota">Corrigir a nota desta repetição (opcional)</label><div class="row"><input id="ov-nota" type="number" min="0" max="100" style="max-width:110px" value="${r.ajuste?.nota ?? ''}" placeholder="${r.auto ?? ''}"><input id="ov-motivo" placeholder="Motivo" value="${esc(r.ajuste?.motivo || '')}"><button data-act="ajuste" data-rep="${r.i}" data-v="${k}">Salvar</button></div></div></div>
+  <div class="scroll"><table class="notas"><thead><tr><th>Critério</th><th>Medida</th><th>Faixa verde / amarela</th><th>Peso</th><th>Nota</th></tr></thead><tbody>
+  ${CRIT.filter(c => c.vista === k).map(c => { const x = r.C[c.id]; return `<tr><td>${esc(c.nome)}${c.baixa ? ' <span class="small muted">(confiança baixa)</span>' : ''}${x?.info ? `<br><span class="small muted">${esc(x.info)}</span>` : ''}</td><td>${x ? `${x.val} ${x.un}` : '–'}</td><td class="small">${x ? `até ${r1(x.g)} / até ${r1(x.y)} ${x.un}` : c.id === 1 ? 'informe o objetivo' : '–'}</td><td>${c.peso}</td><td>${x ? `<span class="pill z${x.zone}">${x.score}</span>` : '–'}</td></tr>`; }).join('')}
+  </tbody></table></div><p class="small muted">Velocidade e tempos são informativos e não entram na nota. Medidos a 15 quadros por segundo: margem de cerca de 0,1 s em cada fase.</p></section>`;
 }
 
 function pendAbertas(a, R) { let n = 0; for (const id of R.achados) HIP[id].hip.forEach((_, j) => { if (!a.pend?.[id + '-' + j]?.st) n++; }); return n; }
@@ -646,13 +708,13 @@ function etapaRel(a, R) {
 // ---------- gráficos (SVG) ----------
 const HEX = ['#1fa35b', '#e8a400', '#e0352b'];
 const zi = n => n == null ? null : n >= 90 ? 0 : n >= 60 ? 1 : 2;
-function svgReps(R, alt = 200) {
-  const n = R.reps.length; if (!n) return '';
+function svgReps(reps, alt = 200) {
+  const n = reps.length; if (!n) return '';
   const W = 560, H = alt, L = 34, B = 26, T = 18, bw = Math.min(70, (W - L - 10) / n * 0.6), gap = (W - L - 10) / n;
   const y = v => T + (H - T - B) * (1 - v / 100);
   const ln = v => `<line x1="${L}" x2="${W - 6}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" stroke-opacity=".25" stroke-dasharray="4 4"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="currentColor" fill-opacity=".6">${v}</text>`;
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Nota de cada repetição">${[0, 60, 90, 100].map(ln).join('')}
-  ${R.reps.map((r, i) => { const x = L + gap * i + (gap - bw) / 2, v = r.nota ?? 0; return `<rect x="${x}" y="${y(v)}" width="${bw}" height="${y(0) - y(v)}" rx="4" fill="${HEX[zi(r.nota) ?? 0]}"/><text x="${x + bw / 2}" y="${y(v) - 5}" text-anchor="middle" font-size="14" font-weight="600" fill="currentColor">${r.nota ?? '–'}</text><text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" font-size="12" fill="currentColor" fill-opacity=".7">Rep ${i + 1}</text>`; }).join('')}</svg>`;
+  ${reps.map((r, i) => { const x = L + gap * i + (gap - bw) / 2, v = r.nota ?? 0; return `<rect x="${x}" y="${y(v)}" width="${bw}" height="${y(0) - y(v)}" rx="4" fill="${HEX[zi(r.nota) ?? 0]}"/><text x="${x + bw / 2}" y="${y(v) - 5}" text-anchor="middle" font-size="14" font-weight="600" fill="currentColor">${r.nota ?? '–'}</text><text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" font-size="12" fill="currentColor" fill-opacity=".7">Rep ${i + 1}</text>`; }).join('')}</svg>`;
 }
 function svgGauge(v) {
   const cx = 110, cy = 105, r = 86;
@@ -678,6 +740,14 @@ function svgEvol(pts) {
   <polyline points="${pts.map((p, i) => `${xx(i)},${y(p.v)}`).join(' ')}" fill="none" stroke="#0f5f3a" stroke-width="3"/>
   ${pts.map((p, i) => `<circle cx="${xx(i)}" cy="${y(p.v)}" r="6" fill="${HEX[zi(p.v)]}"/><text x="${xx(i)}" y="${y(p.v) - 10}" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">${p.v}</text><text x="${xx(i)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="currentColor" fill-opacity=".7">${dataBR(p.t)}</text>`).join('')}</svg>`;
 }
+function svgVel(reps, alt = 170) {
+  const v = reps.filter(r => r.tempo); if (!v.length) return '';
+  const W = 560, H = alt, L = 44, B = 26, T = 18, n = v.length, gap = (W - L - 10) / n, bw = Math.min(70, gap * 0.6);
+  const mx = Math.max(0.3, ...v.map(r => r.tempo.vm)) * 1.2, y = x => T + (H - T - B) * (1 - x / mx);
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Velocidade média de subida por repetição">
+  <line x1="${L}" x2="${W - 6}" y1="${y(0)}" y2="${y(0)}" stroke="currentColor" stroke-opacity=".3"/><text x="${L - 6}" y="${T + 4}" text-anchor="end" font-size="11" fill="currentColor" fill-opacity=".6">m/s</text>
+  ${v.map((r, i) => { const x = L + gap * i + (gap - bw) / 2; return `<rect x="${x}" y="${y(r.tempo.vm)}" width="${bw}" height="${y(0) - y(r.tempo.vm)}" rx="4" fill="#2f6f9f"/><text x="${x + bw / 2}" y="${y(r.tempo.vm) - 5}" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">${fmt(r.tempo.vm)}</text><text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" font-size="12" fill="currentColor" fill-opacity=".7">Rep ${r.i + 1}</text>`; }).join('')}</svg>`;
+}
 const barra = (lab, v, max, txt, cor) => `<div class="hbar"><span>${esc(lab)}</span><div class="bar"><i style="width:${clamp(v / max * 100, 2, 100)}%;background:${cor}"></i></div><b>${txt}</b></div>`;
 
 function dadosAmp(R) { const lat = R.lat?.reps || []; return lat.length ? { max: Math.max(...lat.map(r => r.kneeMax)), sc: Math.max(...lat.map(r => r.kneeSC)) } : null; }
@@ -693,30 +763,48 @@ function reavData(a) { const p = planoDe(a); return dataBR((a.aprovadoEm || Date
 
 // ---------- relatório do professor ----------
 function resumoProf(a, R) {
-  const p = planoDe(a), ex = exerciciosDe(a);
+  const p = planoDe(a), ex = exerciciosDe(a), vk = R.velV, vel = vk && R.V[vk].vel;
   const achados = R.achados.map(id => `${CR[id].nome.toLowerCase()} (${R.media_crit[id].score})`);
   const conf = []; for (const id of R.achados) HIP[id].hip.forEach((t, j) => { if (a.pend?.[id + '-' + j]?.st === 'conf') conf.push(t.toLowerCase()); });
-  return `${esc(a.nome || 'O aluno')} foi passível de nota <b>${R.media ?? '–'}</b> (${faixa(R.media)}) em ${R.reps.length} repetições${R.faltam.length ? ', nota parcial' : ''}. `
+  return `${esc(a.nome || 'O aluno')} foi passível de nota <b>${R.media ?? '–'}</b> (${faixa(R.media)})${R.faltam.length ? ', nota parcial' : ''}: ${notaComposta(R)}. `
     + (achados.length ? `Os pontos que baixaram a nota foram: ${esc(achados.join('; '))}. ` : 'Todos os critérios ficaram no verde. ')
     + (conf.length ? `Causas confirmadas: ${esc(conf.join('; '))}. ` : '')
+    + (vel ? `Cadência média ${fmt(vel.desc)} s de descida, ${fmt(vel.pausa)} s de pausa e ${fmt(vel.sub)} s de subida (${fmt(vel.vm)} m/s)${vel.perda >= 10 ? `, com perda de ${vel.perda}% da velocidade de subida ao longo da série` : ''}. ` : '')
     + (ex.length ? `Com isso, vamos trabalhar com: <b>${esc(ex.join('; '))}</b>. ` : '')
     + `Reavaliação em ${esc(p.reav)} semanas (${reavData(a)}). ${p.fisio === 'sim' ? '<b>Encaminhar ao fisioterapeuta.</b>' : p.fisio === 'nao' ? 'Sem encaminhamento ao fisioterapeuta.' : ''}`;
 }
+function tabelaVista(R, k) {
+  const V = R.V[k]; if (!V) return '';
+  const cell = x => x ? `<td><span class="pill z${x.zone}">${x.score}</span><br><span class="small muted">${x.val} ${x.un}</span></td>` : '<td>–</td>';
+  return `<div class="blk"><h3>Vista ${k}: nota ${V.nota ?? '–'} <span class="small muted">(peso ${V.pct}% na nota final)</span></h3>${svgReps(V.reps, 170)}
+  <div class="scroll"><table class="notas"><thead><tr><th>Critério</th><th>Peso</th>${V.reps.map(r => `<th>Rep ${r.i + 1}</th>`).join('')}<th>Média</th></tr></thead><tbody>
+  ${CRIT.filter(c => c.vista === k).map(c => `<tr><td>${esc(c.nome)}</td><td>${c.peso}</td>${V.reps.map(r => cell(r.C[c.id])).join('')}<td>${R.media_crit[c.id] ? `<b>${R.media_crit[c.id].score}</b>` : '–'}</td></tr>`).join('')}
+  <tr><td><b>Nota da repetição</b></td><td></td>${V.reps.map(r => `<td><b>${r.nota ?? '–'}</b>${r.ajuste ? '<br><span class="small muted">ajustada</span>' : ''}</td>`).join('')}<td><b>${V.nota ?? '–'}</b></td></tr></tbody></table></div>
+  <p class="small muted">Queda da primeira para a última repetição: ${V.queda > 0 ? V.queda + ' pontos' : 'sem queda'}.</p></div>`;
+}
+function blocoVel(R, aluno) {
+  const k = R.velV; if (!k) return '';
+  const V = R.V[k], v = V.vel;
+  if (aluno) return `<div class="blk"><h3>Ritmo do movimento</h3><div class="tempos"><div><b>${fmt(v.desc)} s</b><span>para descer</span></div><div><b>${fmt(v.pausa)} s</b><span>parado no fundo</span></div><div><b>${fmt(v.sub)} s</b><span>para subir</span></div></div>
+  <p class="small muted" style="margin-top:10px">Velocidade de subida em cada repetição (metros por segundo)</p>${svgVel(V.reps, 150)}
+  <p class="small">${v.perda >= 20 ? `Sua subida ficou ${v.perda}% mais lenta no fim da série: sinal de que o cansaço chegou.` : v.perda >= 10 ? `Sua subida ficou ${v.perda}% mais lenta no fim da série: um pouco de cansaço, normal.` : 'Você manteve a velocidade de subida do começo ao fim.'} ${v.desc < 1 ? 'Tente descer um pouco mais devagar, com controle.' : ''}</p></div>`;
+  return `<div class="blk"><h3>Velocidade e cadência <span class="small muted">(vista ${k}; informativo, não entra na nota)</span></h3>${svgVel(V.reps)}
+  <div class="scroll"><table class="notas"><thead><tr><th>Rep</th><th>Descida</th><th>Pausa</th><th>Subida</th><th>Vel. média subida</th><th>Pico</th><th>Deslocamento</th></tr></thead><tbody>
+  ${V.reps.filter(r => r.tempo).map(r => `<tr><td>${r.i + 1}</td><td>${fmt(r.tempo.desc)} s</td><td>${fmt(r.tempo.pausa)} s</td><td>${fmt(r.tempo.sub)} s</td><td>${fmt(r.tempo.vm)} m/s</td><td>${fmt(r.tempo.vp)} m/s</td><td>${r.tempo.desl} cm</td></tr>`).join('')}
+  <tr><td><b>Média</b></td><td><b>${fmt(v.desc)} s</b></td><td><b>${fmt(v.pausa)} s</b></td><td><b>${fmt(v.sub)} s</b></td><td><b>${fmt(v.vm)} m/s</b></td><td></td><td></td></tr></tbody></table></div>
+  <p class="small muted">Perda de velocidade de subida (melhor repetição → última): <b>${v.perda}%</b>. Medida pelo quadril a 15 quadros/s; margem de cerca de 0,1 s por fase. Não substitui um encoder linear.</p></div>`;
+}
 function relProf(a, R) {
   const p = planoDe(a), amp = dadosAmp(R), lr = dadosLR(R), ex = exerciciosDe(a);
-  const cell = x => x ? `<td><span class="pill z${x.zone}">${x.score}</span><br><span class="small muted">${x.val} ${x.un}</span></td>` : '<td>–</td>';
   return `<article class="rel"><div class="blk relhead"><div><p class="small muted" style="margin:0">Relatório do professor · Agachamento livre</p><h2>${esc(a.nome || 'Aluno')}</h2><p class="small">${dataBR(a.criado)} · ${esc(a.altura)} cm · ${a.origem === 'aluno' ? 'gravado pelo aluno' : 'gravado pelo professor'} · objetivo: ${esc(OBJ[a.objetivo]?.nome || '–')}${a.historico ? ` · dor/lesão: ${esc(a.historico)}` : ''}</p></div>${svgGauge(R.media)}</div>
-  <div class="blk resumo"><h3>Resumo</h3><p>${resumoProf(a, R)}</p></div>
-  <div class="blk"><h3>Nota por repetição</h3>${svgReps(R)}<p class="small muted">Queda da primeira para a última: ${R.queda > 0 ? R.queda + ' pontos' : 'sem queda'}.${R.faltam.length ? ` Faltou: ${esc(R.faltam.join(', '))}.` : ''}</p></div>
-  <div class="blk"><h3>Critérios por repetição</h3><div class="scroll"><table class="notas"><thead><tr><th>Critério</th><th>Peso</th>${R.reps.map(r => `<th>Rep ${r.i + 1}</th>`).join('')}<th>Média</th></tr></thead><tbody>
-  ${CRIT.map(c => `<tr><td>${esc(c.nome)}</td><td>${c.peso}</td>${R.reps.map(r => cell(r.C[c.id])).join('')}<td>${R.media_crit[c.id] ? `<b>${R.media_crit[c.id].score}</b>` : '–'}</td></tr>`).join('')}
-  <tr><td><b>Nota da repetição</b></td><td></td>${R.reps.map(r => `<td><b>${r.nota ?? '–'}</b>${r.ajuste ? '<br><span class="small muted">ajustada</span>' : ''}</td>`).join('')}<td><b>${R.media ?? '–'}</b></td></tr></tbody></table></div></div>
+  <div class="blk resumo"><h3>Resumo</h3><p>${resumoProf(a, R)}</p>${R.faltam.length ? `<p class="small muted">Faltou: ${esc(R.faltam.join(', '))}.</p>` : ''}</div>
+  ${tabelaVista(R, 'lateral')}${tabelaVista(R, 'frontal')}${blocoVel(R, false)}
   ${amp || lr ? `<div class="blk"><h3>Medidas</h3>${amp ? svgAmp(amp.max, amp.sc, OBJ[a.objetivo]) : ''}${amp && amp.max - amp.sc > 8 ? '<p class="small">Ganha amplitude compensando: diferença de ' + (amp.max - amp.sc) + '° entre a amplitude máxima e a sem compensação.</p>' : ''}
   ${lr ? `<p class="small muted" style="margin-bottom:4px">Joelho para dentro da ponta do pé (média das repetições)</p>${barra('Esquerdo', lr.L, 6, lr.L + ' cm', HEX[zi(lr.L <= 1.5 ? 95 : lr.L <= 3.5 ? 70 : 30)])}${barra('Direito', lr.R, 6, lr.R + ' cm', HEX[zi(lr.R <= 1.5 ? 95 : lr.R <= 3.5 ? 70 : 30)])}` : ''}</div>` : ''}
-  <div class="blk"><h3>Achados e causas</h3>${R.achados.length ? R.achados.map(id => `<div class="achado"><p><b>${esc(CR[id].nome)}</b> <span class="pill ${zc(R.media_crit[id].score)}">${R.media_crit[id].score}</span><br><span class="small">Músculos: ${esc(MUSC[id])}</span></p><ul class="small">${HIP[id].hip.map((t, j) => { const q = a.pend?.[id + '-' + j] || {}; return `<li>${esc(t)}: <b>${STLAB[q.st] || 'sem resposta'}</b>${q.nota ? ` · ${esc(q.nota)}` : ''}</li>`; }).join('')}</ul></div>`).join('') : '<p>Nenhuma compensação relevante.</p>'}</div>
+  <div class="blk"><h3>Achados e causas</h3>${R.achados.length ? R.achados.map(id => `<div class="achado"><p><b>${esc(CR[id].nome)}</b> <span class="small muted">(vista ${CR[id].vista})</span> <span class="pill ${zc(R.media_crit[id].score)}">${R.media_crit[id].score}</span><br><span class="small">Músculos: ${esc(MUSC[id])}</span></p><ul class="small">${HIP[id].hip.map((t, j) => { const q = a.pend?.[id + '-' + j] || {}; return `<li>${esc(t)}: <b>${STLAB[q.st] || 'sem resposta'}</b>${q.nota ? ` · ${esc(q.nota)}` : ''}</li>`; }).join('')}</ul></div>`).join('') : '<p>Nenhuma compensação relevante.</p>'}</div>
   <div class="blk"><h3>Plano de treino</h3>${ex.length ? `<ol>${ex.map(t => `<li>${esc(t)}</li>`).join('')}</ol>` : '<p>Seguir a progressão normal.</p>'}<p>Fisioterapeuta: <b>${p.fisio === 'sim' ? 'encaminhar' : p.fisio === 'nao' ? 'não' : 'não respondido'}</b> · Reavaliação: <b>${esc(p.reav)} semanas (${reavData(a)})</b></p>${p.msg ? `<p class="small">Mensagem ao aluno: “${esc(p.msg)}”</p>` : ''}</div>
   <div class="blk"><h3>Qualidade da captura e ajustes</h3>${['lateral', 'frontal'].filter(k => a.views?.[k]).map(k => `<p class="small"><b>Vista ${k}</b> (${a.views[k].dur}s): ${(a.views[k].check || []).map(i => `${esc(i.nome)} ${i.st === 'ok' ? '✓' : i.st === 'aviso' ? '(atenção)' : '(refazer)'}`).join(' · ')}</p>`).join('')}
-  <p class="small">Pontos corrigidos à mão: ${a.correcoes || 0}. Notas ajustadas: ${Object.keys(a.ajustes || {}).length ? Object.entries(a.ajustes).map(([i, o]) => `rep ${Number(i) + 1} → ${o.nota}${o.motivo ? ` (${esc(o.motivo)})` : ''}`).join('; ') : 'nenhuma'}.</p>
+  <p class="small">Pontos corrigidos à mão: ${a.correcoes || 0}. Notas ajustadas: ${Object.keys(a.ajustes || {}).length ? Object.entries(a.ajustes).map(([i, o]) => `${i.includes('-') ? i.replace(/-(\d+)$/, (_, n) => ' rep ' + (Number(n) + 1)) : 'rep ' + (Number(i) + 1)} → ${o.nota}${o.motivo ? ` (${esc(o.motivo)})` : ''}`).join('; ') : 'nenhuma'}.</p>
   <p class="small muted">Critérios e faixas: especificação do app. As causas são hipóteses confirmadas ou descartadas pelo professor.</p></div></article>`;
 }
 
@@ -727,10 +815,15 @@ function relAluno(a, R) {
   const melhorar = R.achados.slice().sort((x, y) => R.media_crit[x].score - R.media_crit[y].score);
   const evo = historico(a);
   const prev = S.mode !== 'aluno' && a.status !== 'aprovada' ? '<p class="note small">Prévia: o aluno só recebe depois que você aprovar.</p>' : '';
-  return `${prev}<article class="rel"><div class="blk relhead"><div><p class="small muted" style="margin:0">Seu relatório de agachamento</p><h2>${esc(a.nome ? 'Olá, ' + a.nome.split(' ')[0] + '!' : 'Olá!')}</h2><p>Análise de ${dataBR(a.criado)}. Sua nota foi <b>${R.media ?? '–'}</b>: <b>${faixa(R.media)}</b>.</p></div>${svgGauge(R.media)}</div>
-  <div class="blk"><h3>Como ler a nota</h3><div class="legenda"><span><i style="background:${HEX[0]}"></i><b>90 a 100</b> ótima execução</span><span><i style="background:${HEX[1]}"></i><b>60 a 89</b> boa, com ajustes</span><span><i style="background:${HEX[2]}"></i><b>0 a 59</b> precisa de ajustes</span></div></div>
-  <div class="blk"><h3>Cada repetição</h3>${svgReps(R, 180)}<p class="small muted">${R.queda >= 10 ? `Sua nota caiu ${R.queda} pontos da primeira para a última repetição: o cansaço pesa no final da série.` : 'Você manteve a qualidade do começo ao fim da série.'}</p></div>
+  const NV = { lateral: 'Filmado de lado', frontal: 'Filmado de frente' };
+  const queda = Math.max(0, ...Object.values(R.V).map(v => v.queda));
+  return `${prev}<article class="rel"><div class="blk relhead"><div><p class="small muted" style="margin:0">Seu relatório de agachamento</p><h2>${esc(a.nome ? 'Olá, ' + a.nome.split(' ')[0] + '!' : 'Olá!')}</h2><p>Análise de ${dataBR(a.criado)}. Sua nota foi <b>${R.media ?? '–'}</b>: <b>${faixa(R.media)}</b>.</p>
+  <p class="small">${Object.entries(R.V).map(([k, v]) => `${NV[k]}: <b>${v.nota ?? '–'}</b>`).join(' · ')}</p></div>${svgGauge(R.media)}</div>
+  <div class="blk"><h3>Como ler a nota</h3><div class="legenda"><span><i style="background:${HEX[0]}"></i><b>90 a 100</b> ótima execução</span><span><i style="background:${HEX[1]}"></i><b>60 a 89</b> boa, com ajustes</span><span><i style="background:${HEX[2]}"></i><b>0 a 59</b> precisa de ajustes</span></div>
+  <p class="small muted">Você foi filmado de lado e de frente. Cada vídeo tem a sua nota, e a nota final junta as duas, com mais peso para a vista de lado, que mostra mais pontos.</p></div>
+  <div class="blk"><h3>Cada repetição</h3>${Object.entries(R.V).map(([k, v]) => `<p class="small" style="margin-bottom:0"><b>${NV[k]}</b></p>${svgReps(v.reps, 160)}`).join('')}<p class="small muted">${queda >= 10 ? `Sua nota caiu ${queda} pontos da primeira para a última repetição: o cansaço pesa no final da série.` : 'Você manteve a qualidade do começo ao fim da série.'}</p></div>
   <div class="blk"><h3>Seu resultado em cada ponto</h3>${CRIT.filter(c => R.media_crit[c.id]).map(c => barra(NOME_SIMPLES[c.id], R.media_crit[c.id].score, 100, R.media_crit[c.id].score, HEX[zi(R.media_crit[c.id].score)])).join('')}</div>
+  ${blocoVel(R, true)}
   ${fortes.length ? `<div class="blk"><h3>O que você já faz bem</h3><ul class="ok">${fortes.map(id => `<li>${esc(FORTE[id])}</li>`).join('')}</ul></div>` : ''}
   <div class="blk"><h3>O que vamos melhorar</h3>${melhorar.length ? melhorar.map(id => `<div class="melhor"><p><b>${esc(SIMPLES[id])}</b></p><p class="small"><b>Por que importa:</b> ${esc(PORQUE[id])}</p><p class="small"><b>Dica:</b> ${esc(DICA[id])}</p><p class="small muted">Músculos envolvidos: ${esc(MUSC_SIMPLES[id])}</p></div>`).join('') : '<p>Nada a corrigir agora: sua execução ficou dentro do ideal em todos os pontos avaliados.</p>'}</div>
   ${amp ? `<div class="blk"><h3>Profundidade</h3>${svgAmp(amp.max, amp.sc, obj)}<p class="small">Você desceu até <b>${amp.max}°</b> de dobra do joelho, e até <b>${amp.sc}°</b> mantendo a postura.${obj?.min ? (amp.sc >= obj.min ? ' Isso já está na faixa ideal para o seu objetivo.' : ` Para o seu objetivo, o ideal é a partir de ${obj.min}° sem compensar.`) : ''}</p></div>` : ''}
@@ -766,7 +859,7 @@ const COL = ['#1fa35b', '#e8a400', '#e0352b'], NEU = 'rgba(255,255,255,.75)';
 function segsLateral(a, R, i) {
   const z = R.lat?.zones[i], sd = R.lat?.side || 'l';
   const c = q => q == null ? COL[0] : COL[q];
-  return [[P[sd + 'sh'], P[sd + 'hip'], c(z?.trunk)], [P[sd + 'hip'], P[sd + 'kn'], c(null)], [P[sd + 'kn'], P[sd + 'ank'], c(z?.shin)], [P[sd + 'he'], P[sd + 'ft'], c(z?.foot)], [P[sd + 'ank'], P[sd + 'he'], c(z?.foot)], [P[sd + 'sh'], P[sd + 'el'], NEU], [P[sd + 'el'], P[sd + 'wr'], NEU], [P.nose, P[sd + 'sh'], NEU]];
+  return [[P[sd + 'sh'], P[sd + 'hip'], c(z?.trunk)], [P[sd + 'hip'], P[sd + 'kn'], c(null)], [P[sd + 'kn'], P[sd + 'ank'], c(z?.shin)], [P[sd + 'ank'], P[sd + 'ft'], c(z?.foot)], [P[sd + 'sh'], P[sd + 'el'], NEU], [P[sd + 'el'], P[sd + 'wr'], NEU], [P.nose, P[sd + 'sh'], NEU]];
 }
 function segsFrontal(a, R, i) {
   const z = R.fro?.zones[i];
@@ -774,9 +867,9 @@ function segsFrontal(a, R, i) {
   return [[P.lsh, P.rsh, NEU], [P.lhip, P.rhip, c(z?.hip)], [P.lsh, P.lhip, NEU], [P.rsh, P.rhip, NEU], [P.lhip, P.lkn, c(z?.l)], [P.lkn, P.lank, c(z?.l)], [P.rhip, P.rkn, c(z?.r)], [P.rkn, P.rank, c(z?.r)], [P.lank, P.lft, NEU], [P.rank, P.rft, NEU], [P.lsh, P.lel, NEU], [P.lel, P.lwr, NEU], [P.rsh, P.rel, NEU], [P.rel, P.rwr, NEU]];
 }
 function visiveis(R, k) {
-  if (k !== 'lateral') return KEEP.map((_, j) => j);
+  if (k !== 'lateral') return KEEP.map((_, j) => j).filter(j => j !== P.lhe && j !== P.rhe);
   const sd = R.lat?.side || 'l';
-  return [P.nose, ...['sh', 'el', 'wr', 'hip', 'kn', 'ank', 'he', 'ft'].map(n => P[sd + n])];
+  return [P.nose, ...['sh', 'el', 'wr', 'hip', 'kn', 'ank', 'ft'].map(n => P[sd + n])];
 }
 function fundo(ctx, W, H) {
   ctx.fillStyle = '#0b0d0c'; ctx.fillRect(0, 0, W, H);
@@ -810,7 +903,7 @@ function setupPlayer(a, R) {
   const dur = V.dur;
   const tNow = () => useVid && vid.readyState >= 1 ? vid.currentTime : clock;
   const go = t => { t = clamp(t, 0, dur); clock = t; if (useVid) vid.currentTime = t; };
-  const t0 = R.reps.length ? (R.reps[Math.min(S.rep, R.reps.length - 1)][k === 'lateral' ? 'lat' : 'fro']?.t[1] ?? 0) : 0;
+  const rr = rv(R, k), t0 = rr.length ? rr[Math.min(S.rep, rr.length - 1)].src.t[1] : 0;
   go(t0);
   if (useVid) vid.onloadedmetadata = () => go(t0);
   function frame(ts) {
@@ -836,8 +929,8 @@ function setupPlayer(a, R) {
 
 function setupFix(a, R) {
   const k = S.vista, V = a.views[k], vid = document.getElementById('vid'), ov = document.getElementById('ov');
-  const rep = R.reps[Math.min(S.rep, R.reps.length - 1)][k === 'lateral' ? 'lat' : 'fro'];
-  if (!rep) return;
+  const rr = rv(R, k); if (!rr.length) return;
+  const rep = rr[Math.min(S.rep, rr.length - 1)].src;
   const i = perto(V, rep.b), W = V.w, H = V.h;
   ov.width = W; ov.height = H;
   const ctx = ov.getContext('2d');
@@ -919,6 +1012,12 @@ app.addEventListener('click', async e => {
     a.etapas ??= {}; a.etapas[k] = true; S.faltou = null; S.fix = false;
     await salvar(a); S.etapa = Math.min(S.etapa + 1, ETAPAS.length - 1); render(); scrollTo(0, 0);
   }
+  else if (act === 'copiar') {
+    const list = b.dataset.id ? [S.analises[b.dataset.id]] : lista();
+    const r = await compartilhar(await arquivosCopia(list), 'Análises de agachamento');
+    S.msg = r === 'ok' ? 'Arquivos enviados. No outro aparelho, use Importar arquivo e selecione o .json e os vídeos juntos.' : r === 'baixado' ? 'Arquivos baixados. No outro aparelho, use Importar arquivo e selecione o .json e os vídeos juntos.' : 'Cancelado.';
+    render();
+  }
   else if (act === 'fix') { S.fix = !S.fix; render(); }
   else if (act === 'relqual') { S.relQual = b.dataset.q; render(); }
   else if (act === 'pdf') {
@@ -928,7 +1027,7 @@ app.addEventListener('click', async e => {
     catch (err) { if (out) out.textContent = 'Não foi possível gerar o PDF: ' + (err?.message || err); }
     b.disabled = false;
   }
-  else if (act === 'vista') { S.vista = b.dataset.v; render(); }
+  else if (act === 'vista') { S.vista = b.dataset.v; S.rep = 0; render(); }
   else if (act === 'rep') { S.rep = Number(b.dataset.rep); render(); }
   else if (act === 'lento') { S.lento = !S.lento; render(); }
   else if (act === 'concluir') concluir();
@@ -939,7 +1038,7 @@ app.addEventListener('click', async e => {
     a.pend[k] = { ...cur, st: cur.st === b.dataset.st ? null : b.dataset.st };
     await salvar(a); render();
   } else if (act === 'ajuste') {
-    const a = S.cur, i = Number(b.dataset.rep), n = document.getElementById('ov-nota').value, m = document.getElementById('ov-motivo').value;
+    const a = S.cur, i = b.dataset.v + '-' + b.dataset.rep, n = document.getElementById('ov-nota').value, m = document.getElementById('ov-motivo').value;
     a.ajustes ??= {};
     if (n === '') delete a.ajustes[i]; else a.ajustes[i] = { nota: clamp(Number(n), 0, 100), motivo: m };
     await salvar(a); render();

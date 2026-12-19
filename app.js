@@ -31,9 +31,9 @@ const OBJ = {
 const CRIT = [
   { id: 1, nome: 'Amplitude sem compensação em relação ao objetivo', vista: 'lateral', peso: 20 },
   { id: 2, nome: 'Tronco em relação à tíbia', vista: 'lateral', peso: 15, g: 10, y: 20, un: '°' },
-  { id: 3, nome: 'Barra sobre o meio do pé', vista: 'lateral', peso: 15, g: 5, y: 10, un: 'cm' },
+  { id: 3, nome: 'Barra ou centro de massa sobre o meio do pé', vista: 'lateral', peso: 15, g: 5, y: 10, un: 'cm' },
   { id: 4, nome: 'Retroversão da pelve no fundo', vista: 'lateral', peso: 10, g: 10, y: 20, un: '°', baixa: true },
-  { id: 5, nome: 'Calcanhar no chão', vista: 'lateral', peso: 10, g: 1, y: 2, un: 'cm' },
+  { id: 5, nome: 'Calcanhar no chão', vista: 'lateral', peso: 10, g: 2, y: 3.5, un: 'cm' },   // limites acima do ruído medido do maléolo (desvio padrão 0,5 a 0,8 cm)
   { id: 6, nome: 'Alinhamento do joelho (valgo)', vista: 'frontal', peso: 20, g: 1.5, y: 3.5, un: 'cm' },
   { id: 7, nome: 'Simetria do quadril', vista: 'frontal', peso: 10, g: 2, y: 4, un: 'cm' }
 ];
@@ -305,15 +305,20 @@ function analyzeLateral(view, a) {
   const stand = sel => med(st.map(sel));
   const hPx = stand(i => T[K.ank].y[i] - T[P.nose].y[i]) / ALT || hgtPx;
   const s = (Number(a.altura) || 165) / (Math.abs(hPx) || 1);   // cm por pixel
-  const knee = [], hip = [], trunk = [], tibia = [], heel = [], barDx = [];
+  const knee = [], hip = [], trunk = [], tibia = [], heel = [], barDx = [], barra = a.carga === 'barra';
   for (let i = 0; i < n; i++) {
     const sh = pt(T, K.sh, i), hp = pt(T, K.hip, i), kn = pt(T, K.kn, i), an = pt(T, K.ank, i), ft = pt(T, K.ft, i);
     knee.push(180 - angAt(hp, kn, an));
     hip.push(180 - angAt(sh, hp, kn));
     trunk.push(incl(hp, sh));
     tibia.push(incl(an, kn));
-    heel.push((ft[1] - an[1]) / 0.75);            // tornozelo sobe ~75% do que o calcanhar sobe
-    barDx.push(sh[0] - (an[0] + 0.35 * (ft[0] - an[0])));   // meio do pé estimado a partir do maléolo
+    heel.push(ft[1] - an[1]);                     // subida do maléolo em relação à ponta do pé
+    const meio = an[0] + 0.35 * (ft[0] - an[0]);  // meio do pé estimado a partir do maléolo
+    if (barra) barDx.push(sh[0] - meio);          // com barra nas costas: barra ≈ ombro
+    else {                                        // sem barra: centro de massa estimado (frações de Winter)
+      const L = (p, q, t) => p[0] + (q[0] - p[0]) * t, no = pt(T, P.nose, i), el = pt(T, P[sd + 'el'], i), wr = pt(T, P[sd + 'wr'], i);
+      barDx.push(L(no, sh, 0.5) * 0.081 + L(sh, hp, 0.5) * 0.497 + L(sh, el, 0.436) * 0.056 + L(el, wr, 0.5) * 0.044 + L(hp, kn, 0.433) * 0.2 + L(kn, an, 0.433) * 0.093 + L(an, ft, 0.5) * 0.029 - meio);
+    }
   }
   const heelBase = stand(i => heel[i]), barBase = stand(i => barDx[i]), hipStand = stand(i => hipY[i]);
   const heelCm = heel.map(h => Math.max(0, (h - heelBase) * s));
@@ -335,12 +340,13 @@ function analyzeLateral(view, a) {
     if (obj.min) C[1] = crit(1, Math.max(0, obj.min - knee[sc]), 0, 10, { un: '°', info: `sem compensação ${r0(knee[sc])}°, máxima ${r0(knee[b])}°; faixa ${obj.txt}` });
     else if (a.objetivo === 'forca') { const d = (hipY[sc] - T[K.kn].y[sc]) * s; C[1] = crit(1, Math.max(0, -d), 0, 5, { un: 'cm', info: `quadril ${d >= 0 ? r1(d) + ' cm abaixo' : r1(-d) + ' cm acima'} do joelho sem compensação` }); }
     C[2] = crit(2, Math.abs(trunk[b] - tibia[b]), 10 + allow, 20 + allow, { un: '°', info: `tronco ${r0(trunk[b])}°, tíbia ${r0(tibia[b])}°${allow > 0.5 ? `; tolerância +${r0(allow)}° pelas proporções` : ''}` });
-    C[3] = crit(3, Math.max(...barCm.slice(i0, i1 + 1)), 5, 10, { un: 'cm' });
+    C[3] = barra ? crit(3, Math.max(...barCm.slice(i0, i1 + 1)), 5, 10, { un: 'cm', info: 'deslocamento do ombro (barra) em relação ao meio do pé' })
+      : crit(3, Math.max(...barCm.slice(i0, i1 + 1)), 4, 7, { un: 'cm', info: 'sem barra: deslocamento do centro de massa estimado em relação ao meio do pé' });
     C[4] = crit(4, dTr, 10, 20, { un: '°' });
-    C[5] = crit(5, Math.max(...heelCm.slice(i0, i1 + 1)), 1, 2, { un: 'cm' });
+    C[5] = crit(5, Math.max(...heelCm.slice(i0, i1 + 1)), CR[5].g, CR[5].y, { un: 'cm', info: 'subida do maléolo em relação à ponta do pé' });
     for (let i = i0; i <= i1; i++) {
       const tz = zone(Math.abs(trunk[i] - tibia[i]), 10 + allow, 20 + allow);
-      zones[i] = { trunk: Math.max(tz, i >= i85 && i <= b ? zone(Math.max(0, trunk[i] - trunk[i85]), 10, 20) : 0), shin: tz, foot: zone(heelCm[i], 1, 2) };
+      zones[i] = { trunk: Math.max(tz, i >= i85 && i <= b ? zone(Math.max(0, trunk[i] - trunk[i85]), 10, 20) : 0), shin: tz, foot: zone(heelCm[i], CR[5].g, CR[5].y) };
     }
     return { idx: ri, s: i0, b, e: i1, t: [view.frames[i0].t, view.frames[b].t, view.frames[i1].t], kneeMax: r0(knee[b]), hipMax: r0(hip[b]), kneeSC: r0(knee[sc]), tSC: view.frames[sc].t, C, tempo: tempos(hipY, hipStand, reps, ri, s, view.frames) };
   });
@@ -667,6 +673,7 @@ function telaNova() {
 // ---------- revisão em etapas ----------
 const ETAPAS = [['pontos', 'Conferir pontos'], ['notas', 'Objetivo e notas'], ['pend', 'Pendências'], ['plano', 'Plano de treino'], ['rel', 'Relatórios']];
 const OBJ_OK = ['gluteo', 'quadriceps', 'forca', 'dor'];
+const CARGA = { sem: 'Sem carga (peso do corpo)', barra: 'Barra nas costas', frente: 'Carga à frente (halter, kettlebell ou barra na frente)' };
 const NOME_SIMPLES = { 1: 'Profundidade sem compensar', 2: 'Postura do tronco', 3: 'Equilíbrio sobre o pé', 4: 'Quadril no fundo', 5: 'Calcanhar no chão', 6: 'Joelhos alinhados', 7: 'Quadril centralizado' };
 const FORTE = {
   1: 'Você desce na profundidade ideal para o seu objetivo sem compensar.',
@@ -715,7 +722,7 @@ function opcoesPlano(R) { const o = []; for (const id of R.achados) for (const t
 
 function faltaEtapa(a, R, k) {
   if (k === 'pontos') return R.nreps ? [] : ['nenhuma repetição foi detectada; grave de novo'];
-  if (k === 'notas') return OBJ_OK.includes(a.objetivo) ? [] : ['escolha o objetivo do agachamento'];
+  if (k === 'notas') return [!OBJ_OK.includes(a.objetivo) && 'escolha o objetivo do agachamento', !CARGA[a.carga] && 'informe como o aluno segurou a carga'].filter(Boolean);
   if (k === 'pend') { const n = pendAbertas(a, R); return n ? [`marque ${n} hipótese${n > 1 ? 's' : ''} como confirmada, descartada ou não testada`] : []; }
   if (k === 'plano') {
     const p = planoDe(a), f = [];
@@ -770,7 +777,9 @@ function etapaPontos(a, R) {
 }
 
 function etapaNotas(a, R) {
-  const sel = `<label for="a-obj">Objetivo do agachamento (obrigatório)</label><select id="a-obj"><option value="" ${OBJ_OK.includes(a.objetivo) ? '' : 'selected'} disabled>Escolha o objetivo…</option>${OBJ_OK.map(k => `<option value="${k}" ${a.objetivo === k ? 'selected' : ''}>${esc(OBJ[k].nome)}</option>`).join('')}</select>`;
+  const sel = `<label for="a-obj">Objetivo do agachamento (obrigatório)</label><select id="a-obj"><option value="" ${OBJ_OK.includes(a.objetivo) ? '' : 'selected'} disabled>Escolha o objetivo…</option>${OBJ_OK.map(k => `<option value="${k}" ${a.objetivo === k ? 'selected' : ''}>${esc(OBJ[k].nome)}</option>`).join('')}</select>
+  <label for="a-carga">Carga (obrigatório)</label><select id="a-carga"><option value="" ${CARGA[a.carga] ? '' : 'selected'} disabled>Como o aluno segurou?</option>${Object.entries(CARGA).map(([k, t]) => `<option value="${k}" ${a.carga === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+  <p class="small muted">Com barra nas costas, o critério 3 olha a barra (ombro) sobre o meio do pé. Sem barra, olha o centro de massa estimado do corpo, porque o ombro naturalmente vai à frente para equilibrar o quadril.</p>`;
   const k = vistaAtual(a), rr = rv(R, k), V = R.V[k];
   const comp = `<div class="composta"><p style="margin:0"><b>Nota final ${R.media ?? '–'}</b> = ${notaComposta(R)}</p><p class="small muted" style="margin:4px 0 0">Cada vista tem a sua nota (média das repetições daquela gravação). O peso de cada vista é a soma dos pesos dos seus critérios.</p></div>`;
   if (!rr.length) return `<section class="card"><h2>2. Objetivo e notas</h2>${sel}${comp}${vistaTabs(a, k)}${repButtons(R, k)}</section>`;
@@ -1303,6 +1312,7 @@ app.addEventListener('change', async e => {
   } else if (t.id === 'imp') { if (t.files?.length) await importar(t.files);
   } else if (t.id === 'comvideo') { S.comVideo = t.checked;
   } else if (t.id === 'a-obj') { S.cur.objetivo = t.value; S.faltou = null; await salvar(S.cur); render(); }
+  else if (t.id === 'a-carga') { S.cur.carga = t.value; S.faltou = null; await salvar(S.cur); render(); }
   else if (t.dataset.planoex != null || t.name === 'fisio' || ['p-extra', 'p-msg', 'p-reav'].includes(t.id)) { lerPlano(); await salvar(S.cur); }
   else if (t.dataset.pendnota) { const a = S.cur; a.pend ??= {}; a.pend[t.dataset.pendnota] = { ...(a.pend[t.dataset.pendnota] || {}), nota: t.value }; await salvar(a); }
 });

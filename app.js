@@ -93,7 +93,7 @@ const S = {
   view: 'home',
   analises: {},          // id -> documento
   sess: {},              // id -> { lateral: {url}, frontal: {url} } vídeos desta sessão
-  cur: null, tab: 'video', rep: 0,
+  cur: null, etapa: null, rep: 0,
   draft: null            // nova gravação em andamento
 };
 try { const p = JSON.parse(localStorage.getItem('agach-perfil') || 'null'); if (p) S.perfil = p; } catch (e) {}
@@ -408,6 +408,7 @@ const FMT = 'agachamento-v1';
 const slug = t => (t || 'aluno').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').toLowerCase();
 function pacote(a, tipo) {
   const { dono, ...dados } = a;
+  if (tipo === 'relatorio') delete dados.pend;
   return new File([JSON.stringify({ formato: FMT, tipo, analise: dados })], `${tipo}-${slug(a.nome)}-${new Date(a.criado).toISOString().slice(0, 10)}.json`, { type: 'application/json' });
 }
 async function compartilhar(files, titulo) {
@@ -430,7 +431,7 @@ async function importar(files) {
       if (S.mode === 'aluno' && o.tipo !== 'relatorio') { msgs.push(f.name + ': este arquivo é para o professor.'); continue; }
       const a = o.analise;
       a.dono = S.mode;
-      if (S.mode === 'prof') { if (S.analises[a.id]?.dono === 'prof') { msgs.push('Esta gravação já tinha sido importada.'); continue; } a.status = 'revisar'; }
+      if (S.mode === 'prof') { if (S.analises[a.id]?.dono === 'prof') { msgs.push('Esta gravação já tinha sido importada.'); continue; } a.status = 'revisar'; a.etapas = {}; }
       await salvar(a); n++;
       for (const k of ['lateral', 'frontal']) { const v = vids.find(x => x.name.includes(a.id + '-' + k)); if (v) await IDB.putVideo(a.id + ':' + k, v).catch(() => {}); }
     } catch (e) { msgs.push(f.name + ': ' + (e?.message || e)); }
@@ -487,33 +488,95 @@ function telaNova() {
     const v = d.views[k], c = v?.check;
     return `<div class="card"><h3>Vista ${k}</h3><ul class="small">${GUIA[k].map(g => `<li>${esc(g)}</li>`).join('')}</ul>
     ${v ? `<p><b>${c.ok ? 'Vídeo aprovado' : 'Vídeo com problema'}</b> · ${v.dur}s</p><ul class="list check small">${c.items.map(i => `<li><span class="pill ${i.st === 'ok' ? 'z0' : i.st === 'aviso' ? 'z1' : 'z2'}">${i.st === 'ok' ? 'ok' : i.st === 'aviso' ? 'atenção' : 'refazer'}</span> <span><b>${esc(i.nome)}:</b> ${esc(i.msg)}</span></li>`).join('')}</ul>` : ''}
-    <div class="row" style="margin-top:10px"><label class="btn pri" style="margin:0">${v ? 'Gravar de novo' : 'Gravar vídeo'}<input type="file" accept="video/*" capture="environment" data-slot="${k}" hidden></label><label class="btn" style="margin:0">Escolher da galeria<input type="file" accept="video/*" data-slot="${k}" hidden></label></div></div>`;
+    ${d.busy?.slot === k ? `<div class="busy" role="status"><p><b>${esc(d.busy.msg)}</b></p><div class="bar"><i style="width:${r0(d.busy.p * 100)}%"></i></div><p class="small muted">Não feche a página. Um vídeo de 15 s leva cerca de 30 s a 1 min no celular.</p></div>` : ''}
+    ${d.erroSlot === k && d.erro ? `<p class="note">${esc(d.erro)}</p>` : ''}
+    <div class="row" style="margin-top:10px"><label class="btn pri ${d.busy ? 'off' : ''}" style="margin:0">${v ? 'Gravar de novo' : 'Gravar vídeo'}<input type="file" accept="video/*" capture="environment" data-slot="${k}" hidden ${d.busy ? 'disabled' : ''}></label><label class="btn ${d.busy ? 'off' : ''}" style="margin:0">Escolher da galeria<input type="file" accept="video/*" data-slot="${k}" hidden ${d.busy ? 'disabled' : ''}></label></div></div>`;
   };
-  const busy = d.busy ? `<div class="card"><p><b>${esc(d.busy.msg)}</b></p><div class="bar"><i style="width:${r0(d.busy.p * 100)}%"></i></div><p class="small muted">Não feche a página. Um vídeo de 15 s leva cerca de 30 s a 1 min no celular.</p></div>` : '';
   const pronto = d.views.lateral || d.views.frontal;
   return `<section class="card"><div class="row" style="justify-content:space-between"><h1>${al ? 'Gravar agachamento' : 'Nova análise'}</h1><button data-act="home">Cancelar</button></div>
   <div class="grid2"><div><label for="f-nome">Nome do aluno</label><input id="f-nome" value="${esc(d.nome)}" autocomplete="off"></div>
   <div><label for="f-altura">Altura (cm)</label><input id="f-altura" type="number" inputmode="numeric" min="100" max="230" value="${esc(d.altura)}"></div>
   ${al ? '' : `<div><label for="f-obj">Objetivo do agachamento</label><select id="f-obj">${Object.entries(OBJ).map(([k, o]) => `<option value="${k}" ${d.objetivo === k ? 'selected' : ''}>${esc(o.nome)}</option>`).join('')}</select></div>`}
   <div><label for="f-hist">Dor ou lesão (opcional)</label><input id="f-hist" value="${esc(d.historico)}" autocomplete="off"></div></div></section>
-  ${busy}${d.erro ? `<p class="note">${esc(d.erro)}</p>` : ''}
   <div class="grid2">${slot('lateral')}${slot('frontal')}</div>
-  <div class="card row"><button class="pri" data-act="concluir" ${pronto && !d.busy ? '' : 'disabled'}>${al ? 'Enviar ao professor' : 'Ver análise'}</button><span class="muted small">${!d.views.lateral || !d.views.frontal ? 'Com uma vista só, a nota sai parcial.' : 'As duas vistas estão prontas.'}</span></div>`;
+  ${d.erro && !d.erroSlot ? `<p class="note" role="alert">${esc(d.erro)}</p>` : ''}<div class="card row"><button class="pri" data-act="concluir" ${pronto && !d.busy ? '' : 'disabled'}>${al ? 'Enviar ao professor' : 'Ver análise'}</button><span class="muted small">${!d.views.lateral || !d.views.frontal ? 'Com uma vista só, a nota sai parcial.' : 'As duas vistas estão prontas.'}</span></div>`;
+}
+
+// ---------- revisão em etapas ----------
+const ETAPAS = [['pontos', 'Conferir pontos'], ['notas', 'Objetivo e notas'], ['pend', 'Pendências'], ['plano', 'Plano de treino'], ['rel', 'Relatórios']];
+const OBJ_OK = ['gluteo', 'quadriceps', 'forca', 'dor'];
+const NOME_SIMPLES = { 1: 'Profundidade sem compensar', 2: 'Postura do tronco', 3: 'Equilíbrio sobre o pé', 4: 'Quadril no fundo', 5: 'Calcanhar no chão', 6: 'Joelhos alinhados', 7: 'Quadril centralizado' };
+const FORTE = {
+  1: 'Você desce na profundidade ideal para o seu objetivo sem compensar.',
+  2: 'Seu tronco fica bem posicionado durante a descida.',
+  3: 'Você mantém o peso equilibrado no meio do pé.',
+  4: 'Seu quadril fica estável no fundo do agachamento.',
+  5: 'Seus calcanhares ficam firmes no chão.',
+  6: 'Seus joelhos acompanham a direção dos pés.',
+  7: 'Seu quadril desce centralizado, sem pender para um lado.'
+};
+const PORQUE = {
+  1: 'Descer até a amplitude certa, sem compensar, é o que faz o exercício trabalhar os músculos que queremos.',
+  2: 'Com o tronco muito inclinado, o esforço vai para a lombar e sai das pernas.',
+  3: 'Com o peso fora do meio do pé, você perde equilíbrio e força.',
+  4: 'Quando a pelve encaixa para baixo no fundo, a lombar perde a posição neutra com carga.',
+  5: 'Calcanhar fora do chão tira sua base e joga mais carga nos joelhos.',
+  6: 'Joelho para dentro sobrecarrega a parte interna do joelho ao longo do tempo.',
+  7: 'Pender para um lado faz uma perna trabalhar mais que a outra.'
+};
+const DICA = {
+  1: 'Desça só até onde consegue manter a postura; a profundidade aumenta com o treino.',
+  2: 'Mantenha o peito aberto e o olhar à frente.',
+  3: 'Sinta o pé inteiro apoiado: calcanhar, base do dedão e lateral do pé.',
+  4: 'Pare a descida um pouco antes do ponto em que o quadril "encaixa".',
+  5: 'Empurre o chão com o calcanhar ao subir.',
+  6: 'Pense em levar os joelhos na direção dos dedos dos pés.',
+  7: 'Distribua o peso igual nas duas pernas.'
+};
+const MUSC_SIMPLES = {
+  1: 'glúteos, frente e parte interna da coxa; panturrilha (mobilidade do tornozelo)',
+  2: 'frente da coxa, músculos das costas e panturrilha',
+  3: 'abdômen e músculos das costas',
+  4: 'abdômen, parte de trás da coxa e mobilidade do quadril',
+  5: 'panturrilha e mobilidade do tornozelo',
+  6: 'lateral do quadril (glúteo médio) e glúteos',
+  7: 'lateral do quadril e lombar'
+};
+const STLAB = { conf: 'Confirmada', desc: 'Descartada', nao: 'Não testada' };
+const faixa = n => n == null ? 'sem nota' : n >= 90 ? 'ótima execução' : n >= 60 ? 'boa, com ajustes' : 'precisa de ajustes';
+const dataBR = t => new Date(t).toLocaleDateString('pt-BR');
+
+function etapaAberta(a) { const e = a.etapas || {}; const i = ETAPAS.findIndex(([k]) => !e[k]); return i < 0 ? ETAPAS.length - 1 : i; }
+function planoDe(a) { a.plano ??= { ex: [], extra: '', fisio: null, msg: '', reav: 6 }; return a.plano; }
+function exerciciosDe(a) { const p = planoDe(a); return [...p.ex, ...String(p.extra || '').split('\n').map(s => s.trim()).filter(Boolean)]; }
+function opcoesPlano(R) { const o = []; for (const id of R.achados) for (const t of HIP[id].estr) if (!/^Nenhum teste/.test(t) && !o.includes(t)) o.push(t); return o; }
+
+function faltaEtapa(a, R, k) {
+  if (k === 'pontos') return R.reps.length ? [] : ['nenhuma repetição foi detectada; grave de novo'];
+  if (k === 'notas') return OBJ_OK.includes(a.objetivo) ? [] : ['escolha o objetivo do agachamento'];
+  if (k === 'pend') { const n = pendAbertas(a, R); return n ? [`marque ${n} hipótese${n > 1 ? 's' : ''} como confirmada, descartada ou não testada`] : []; }
+  if (k === 'plano') {
+    const p = planoDe(a), f = [];
+    if (R.achados.length && !exerciciosDe(a).length) f.push('escolha ao menos uma estratégia ou exercício');
+    if (!p.fisio) f.push('responda se encaminha ao fisioterapeuta');
+    return f;
+  }
+  return [];
 }
 
 function telaAnalise() {
   const a = S.cur; if (!a) { S.view = 'home'; return telaProf(); }
   const R = analyze(a);
-  const al = S.mode === 'aluno';
-  if (al) return relAluno(a, R, true);
-  const tabs = [['video', 'Vídeo'], ['notas', 'Notas'], ['pend', `Pendências (${pendAbertas(a, R)})`], ['corrigir', 'Corrigir pontos'], ['aluno', 'Relatório do aluno']];
-  const body = S.tab === 'notas' ? tabNotas(a, R) : S.tab === 'pend' ? tabPend(a, R) : S.tab === 'corrigir' ? tabCorrigir(a, R) : S.tab === 'aluno' ? relAluno(a, R, false) : tabVideo(a, R);
-  return `<section class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h1>${esc(a.nome || 'Aluno')}</h1><p class="muted">${new Date(a.criado).toLocaleString('pt-BR')} · ${esc(a.altura)} cm · ${a.origem === 'aluno' ? 'gravado pelo aluno' : 'gravado pelo professor'}</p></div>
-  <div style="text-align:right"><div class="big">${R.media ?? '–'}</div><span class="pill ${zc(R.media)}">${R.parcial || R.faltam.length ? 'nota parcial' : 'nota da série'}</span></div></div>
-  <div class="grid2"><div><label for="a-obj">Objetivo do agachamento</label><select id="a-obj" data-act="obj">${Object.entries(OBJ).map(([k, o]) => `<option value="${k}" ${a.objetivo === k ? 'selected' : ''}>${esc(o.nome)}</option>`).join('')}</select></div>
-  <div class="row" style="align-items:flex-end;justify-content:flex-end"><button data-act="home">Voltar</button>${a.status === 'aprovada' ? `<span class="pill z0">Aprovada</span>${a.origem === 'aluno' ? '<button class="pri" data-act="relatorio">Enviar relatório ao aluno</button>' : ''}` : `<button class="pri" data-act="aprovar">Aprovar${a.origem === 'aluno' ? ' e enviar ao aluno' : ''}</button>`}</div></div>
-  ${R.faltam.length ? `<p class="small muted">Faltou: ${esc(R.faltam.join(', '))}. A nota usa só os critérios disponíveis.</p>` : ''}${aviso()}</section>
-  <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<button role="tab" aria-selected="${S.tab === k}" data-act="tab" data-tab="${k}">${t}</button>`).join('')}</div>${body}`;
+  if (S.mode === 'aluno') return `<section class="card row" style="justify-content:space-between"><button data-act="home">Voltar</button><div class="row"><button class="pri" data-act="pdf" data-qual="aluno">Baixar PDF</button><span class="small muted" id="pdfmsg"></span></div></section>${relAluno(a, R)}`;
+  const aberta = etapaAberta(a);
+  S.etapa = clamp(S.etapa ?? aberta, 0, aberta);
+  const k = ETAPAS[S.etapa][0];
+  const stepper = `<nav class="stepper" aria-label="Etapas da revisão">${ETAPAS.map(([id, t], i) => `<button data-act="etapa" data-i="${i}" ${i > aberta ? 'disabled' : ''} class="${a.etapas?.[id] ? 'done' : ''}" ${i === S.etapa ? 'aria-current="step"' : ''}><span class="n">${a.etapas?.[id] ? '✓' : i + 1}</span>${t}</button>`).join('')}</nav>`;
+  const body = k === 'pontos' ? etapaPontos(a, R) : k === 'notas' ? etapaNotas(a, R) : k === 'pend' ? etapaPend(a, R) : k === 'plano' ? etapaPlano(a, R) : etapaRel(a, R);
+  const foot = k === 'rel' ? '' : `<div class="card row foot"><button data-act="etapa" data-i="${S.etapa - 1}" ${S.etapa ? '' : 'disabled'}>Etapa anterior</button><button class="pri" data-act="confirmar" data-k="${k}">Confirmar e seguir</button><span class="small muted">${a.etapas?.[k] ? 'Etapa já confirmada; confirme de novo se mudou algo.' : `Etapa ${S.etapa + 1} de ${ETAPAS.length}. Só avança com tudo preenchido.`}</span></div>${S.faltou ? `<p class="note" role="alert">Falta: ${esc(S.faltou)}.</p>` : ''}`;
+  return `<section class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h1>${esc(a.nome || 'Aluno')}</h1><p class="muted">${new Date(a.criado).toLocaleString('pt-BR')} · ${esc(a.altura)} cm · ${a.origem === 'aluno' ? 'gravado pelo aluno' : 'gravado pelo professor'}${a.status === 'aprovada' ? ' · <b>aprovada</b>' : ''}</p></div>
+  <div class="row" style="align-items:flex-start"><div style="text-align:right"><div class="big">${R.media ?? '–'}</div><span class="pill ${zc(R.media)}">${R.faltam.length ? 'nota parcial' : 'nota da série'}</span></div><button data-act="home">Sair</button></div></div>${aviso()}</section>
+  ${stepper}${body}${foot}`;
 }
 
 function repButtons(R) {
@@ -521,65 +584,180 @@ function repButtons(R) {
   return `<div class="reps">${R.reps.map(r => `<button data-act="rep" data-rep="${r.i}" aria-pressed="${S.rep === r.i}" style="${S.rep === r.i ? 'outline:3px solid var(--ink)' : ''}">Rep ${r.i + 1} <span class="pill ${zc(r.nota)}">${r.nota ?? '–'}</span></button>`).join('')}</div>`;
 }
 
-function tabVideo(a, R) {
-  const has = k => a.views?.[k];
+function etapaPontos(a, R) {
+  const has = x => a.views?.[x];
   const k = S.vista && has(S.vista) ? S.vista : has('lateral') ? 'lateral' : 'frontal';
   S.vista = k;
-  return `<section class="card"><div class="row" style="justify-content:space-between"><div class="tabs" style="margin:0">${['lateral', 'frontal'].filter(has).map(x => `<button aria-selected="${x === k}" data-act="vista" data-v="${x}">Vista ${x}</button>`).join('')}</div>
-  <label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="soesq" style="width:auto;min-height:0" ${S.soEsq ? 'checked' : ''}> Só esqueleto</label></div>
-  <div class="stage" id="stage"><video id="vid" playsinline muted></video><canvas class="ov" id="ov"></canvas></div>
-  <div class="row" style="margin-top:10px"><button data-act="play" id="playbtn">Reproduzir</button><button data-act="lento">Velocidade ${S.lento ? '0,5x' : '1x'}</button><input type="range" id="seek" min="0" max="1000" value="0" style="flex:1" aria-label="Posição no vídeo"></div>
-  ${repButtons(R)}<p class="small muted">Verde: dentro do ideal. Amarelo: aceitável. Vermelho: fora do padrão. Toque numa repetição para ir ao ponto mais baixo dela.</p></section>`;
+  const chk = a.views[k]?.check || [];
+  return `<section class="card"><h2>1. Confira se os pontos estão nas articulações</h2>
+  <p class="small muted">Assista à série. Se um ponto sair da articulação, toque em <b>Corrigir pontos</b> e arraste-o no quadro mais baixo da repetição.</p>
+  <div class="row" style="justify-content:space-between"><div class="tabs" style="margin:0">${['lateral', 'frontal'].filter(has).map(x => `<button aria-selected="${x === k}" data-act="vista" data-v="${x}">Vista ${x}</button>`).join('')}</div>
+  <div class="row"><label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="soesq" style="width:auto;min-height:0" ${S.soEsq ? 'checked' : ''}> Só esqueleto (com grade)</label><button data-act="fix" aria-pressed="${!!S.fix}">${S.fix ? 'Voltar a assistir' : 'Corrigir pontos'}</button></div></div>
+  <div class="stage" id="stage" style="margin-top:10px"><video id="vid" playsinline muted></video><canvas class="ov" id="ov"></canvas></div>
+  ${S.fix ? `<p class="small" style="margin-top:10px">Quadro mais baixo da repetição ${Math.min(S.rep, Math.max(0, R.reps.length - 1)) + 1}. A correção vale para 0,4 s antes e depois, e a nota é recalculada.</p><p class="small muted" id="fixmsg">${a.correcoes ? `${a.correcoes} correção(ões) feitas nesta análise.` : 'Nenhuma correção feita.'}</p>`
+    : `<div class="row" style="margin-top:10px"><button id="playbtn">Reproduzir</button><button data-act="lento">Velocidade ${S.lento ? '0,5x' : '1x'}</button><input type="range" id="seek" min="0" max="1000" value="0" style="flex:1" aria-label="Posição no vídeo"></div>`}
+  ${repButtons(R)}<p class="small muted">Verde: dentro do ideal. Amarelo: aceitável. Vermelho: fora do padrão. Na vista lateral aparecem só os pontos do lado voltado para a câmera.</p>
+  ${chk.length ? `<h3>Qualidade da gravação (vista ${k})</h3><div class="row">${chk.map(i => `<span class="pill ${i.st === 'ok' ? 'z0' : i.st === 'aviso' ? 'z1' : 'z2'}">${esc(i.nome)}</span>`).join('')}</div>` : ''}</section>`;
 }
 
-function tabNotas(a, R) {
-  if (!R.reps.length) return `<section class="card">${repButtons(R)}</section>`;
-  const r = R.reps[Math.min(S.rep, R.reps.length - 1)];
-  const lr = r.lat;
-  return `<section class="card">${repButtons(R)}
+function etapaNotas(a, R) {
+  const sel = `<label for="a-obj">Objetivo do agachamento (obrigatório)</label><select id="a-obj"><option value="" ${OBJ_OK.includes(a.objetivo) ? '' : 'selected'} disabled>Escolha o objetivo…</option>${OBJ_OK.map(k => `<option value="${k}" ${a.objetivo === k ? 'selected' : ''}>${esc(OBJ[k].nome)}</option>`).join('')}</select>`;
+  if (!R.reps.length) return `<section class="card"><h2>2. Objetivo e notas</h2>${sel}${repButtons(R)}</section>`;
+  const r = R.reps[Math.min(S.rep, R.reps.length - 1)], lr = r.lat;
+  return `<section class="card"><h2>2. Objetivo e notas</h2><div class="grid2"><div>${sel}<p class="small muted">${OBJ_OK.includes(a.objetivo) ? `Faixa de amplitude: ${esc(OBJ[a.objetivo].txt)}.` : 'O objetivo define a amplitude ideal (critério 1).'}</p></div><div>${svgReps(R)}</div></div>
+  ${R.faltam.length ? `<p class="small muted">Faltou: ${esc(R.faltam.join(', '))}. A nota usa só os critérios disponíveis.</p>` : ''}
+  ${repButtons(R)}
   <div class="grid2"><div><h3>Repetição ${r.i + 1}: ${r.nota ?? '–'} pontos</h3>${lr ? `<p>Amplitude máxima: <b>${lr.kneeMax}°</b> de flexão de joelho<br>Amplitude sem compensação: <b>${lr.kneeSC}°</b>${lr.kneeMax - lr.kneeSC > 8 ? ' <span class="pill z1">ganha amplitude compensando</span>' : ''}</p>` : ''}
   <p class="small muted">Queda da primeira para a última repetição: ${R.queda > 0 ? R.queda + ' pontos' : 'sem queda'}.</p></div>
-  <div><label for="ov-nota">Corrigir a nota desta repetição</label><div class="row"><input id="ov-nota" type="number" min="0" max="100" style="max-width:110px" value="${r.ajuste?.nota ?? ''}" placeholder="${r.auto ?? ''}"><input id="ov-motivo" placeholder="Motivo" value="${esc(r.ajuste?.motivo || '')}"><button data-act="ajuste" data-rep="${r.i}">Salvar</button></div></div></div>
+  <div><label for="ov-nota">Corrigir a nota desta repetição (opcional)</label><div class="row"><input id="ov-nota" type="number" min="0" max="100" style="max-width:110px" value="${r.ajuste?.nota ?? ''}" placeholder="${r.auto ?? ''}"><input id="ov-motivo" placeholder="Motivo" value="${esc(r.ajuste?.motivo || '')}"><button data-act="ajuste" data-rep="${r.i}">Salvar</button></div></div></div>
   <div class="scroll"><table class="notas"><thead><tr><th>Critério</th><th>Vista</th><th>Medida</th><th>Faixa verde / amarela</th><th>Peso</th><th>Nota</th></tr></thead><tbody>
   ${CRIT.map(c => { const x = r.C[c.id]; return `<tr><td>${esc(c.nome)}${c.baixa ? ' <span class="small muted">(confiança baixa)</span>' : ''}${x?.info ? `<br><span class="small muted">${esc(x.info)}</span>` : ''}</td><td>${c.vista}</td><td>${x ? `${x.val} ${x.un}` : '–'}</td><td class="small">${x ? `até ${r1(x.g)} / até ${r1(x.y)} ${x.un}` : c.id === 1 ? 'informe o objetivo' : 'grave a vista ' + c.vista}</td><td>${c.peso}</td><td>${x ? `<span class="pill z${x.zone}">${x.score}</span>` : '–'}</td></tr>`; }).join('')}
   </tbody></table></div></section>`;
 }
 
 function pendAbertas(a, R) { let n = 0; for (const id of R.achados) HIP[id].hip.forEach((_, j) => { if (!a.pend?.[id + '-' + j]?.st) n++; }); return n; }
-function tabPend(a, R) {
-  if (!R.achados.length) return '<section class="card"><h3>Nenhuma compensação relevante</h3><p>Todos os critérios ficaram no verde, na média das repetições.</p></section>';
-  return R.achados.map(id => { const h = HIP[id], m = R.media_crit[id]; return `<section class="card"><div class="row" style="justify-content:space-between"><h3>${esc(CR[id].nome)}</h3><span class="pill ${zc(m.score)}">${m.score}</span></div>
+function etapaPend(a, R) {
+  if (!R.achados.length) return '<section class="card"><h2>3. Pendências</h2><h3>Nenhuma compensação relevante</h3><p>Todos os critérios ficaram no verde, na média das repetições. Confirme para seguir.</p></section>';
+  return `<section class="card"><h2>3. Pendências</h2><p class="small muted">Para cada critério abaixo do verde, marque cada hipótese de causa. Use os testes sugeridos para confirmar.</p></section>` + R.achados.map(id => { const h = HIP[id], m = R.media_crit[id]; return `<section class="card"><div class="row" style="justify-content:space-between"><h3>${esc(CR[id].nome)}</h3><span class="pill ${zc(m.score)}">${m.score}</span></div>
   <p class="small"><b>Músculos envolvidos:</b> ${esc(MUSC[id])}</p>
-  <h4>Hipóteses para confirmar</h4>${h.hip.map((t, j) => { const p = a.pend?.[id + '-' + j] || {}; return `<div class="hyp"><b>${esc(t)}</b><div class="row" style="margin-top:8px">${[['conf', 'Confirmada'], ['desc', 'Descartada'], ['nao', 'Não testei']].map(([k, l]) => `<button data-act="pend" data-k="${id}-${j}" data-st="${k}" aria-pressed="${p.st === k}">${l}</button>`).join('')}</div><input data-pendnota="${id}-${j}" placeholder="Anotação" value="${esc(p.nota || '')}" style="margin-top:8px"></div>`; }).join('')}
-  <h4>Como confirmar</h4><ul>${h.teste.map(t => `<li>${esc(t)}</li>`).join('')}</ul><h4>Estratégias</h4><ul>${h.estr.map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>`; }).join('') +
-  '<p class="small muted">Encaminhe ao fisioterapeuta se houver dor, perda súbita de força ou se a compensação não melhorar após 4 a 6 semanas de trabalho corretivo.</p>';
+  <h4>Hipóteses para confirmar</h4>${h.hip.map((t, j) => { const p = a.pend?.[id + '-' + j] || {}; return `<div class="hyp ${p.st ? '' : 'aberta'}"><b>${esc(t)}</b><div class="row" style="margin-top:8px">${[['conf', 'Confirmada'], ['desc', 'Descartada'], ['nao', 'Não testei']].map(([k, l]) => `<button data-act="pend" data-k="${id}-${j}" data-st="${k}" aria-pressed="${p.st === k}">${l}</button>`).join('')}</div><input data-pendnota="${id}-${j}" placeholder="Anotação (opcional)" value="${esc(p.nota || '')}" style="margin-top:8px"></div>`; }).join('')}
+  <h4>Como confirmar</h4><ul>${h.teste.map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>`; }).join('');
 }
 
-function tabCorrigir(a, R) {
-  if (!R.reps.length) return `<section class="card">${repButtons(R)}</section>`;
-  const k = S.vista && a.views?.[S.vista] ? S.vista : a.views?.lateral ? 'lateral' : 'frontal';
-  S.vista = k;
-  return `<section class="card"><div class="tabs">${['lateral', 'frontal'].filter(x => a.views?.[x]).map(x => `<button aria-selected="${x === k}" data-act="vista" data-v="${x}">Vista ${x}</button>`).join('')}</div>${repButtons(R)}
-  <p class="small">Quadro do ponto mais baixo da repetição ${Math.min(S.rep, R.reps.length - 1) + 1}. Arraste um ponto que esteja fora da articulação; a correção vale para 0,4 s antes e depois e a nota é recalculada.</p>
-  <div class="stage" id="stage"><video id="vid" playsinline muted></video><canvas class="ov" id="ov"></canvas></div>
-  <p class="small muted" id="fixmsg">${a.correcoes ? `${a.correcoes} correção(ões) feitas nesta análise.` : 'Nenhuma correção feita.'}</p></section>`;
+function etapaPlano(a, R) {
+  const p = planoDe(a), op = opcoesPlano(R);
+  return `<section class="card"><h2>4. Plano de treino</h2>
+  ${op.length ? `<h3>Estratégias e exercícios sugeridos pelos achados</h3><div class="opts">${op.map(t => `<label class="opt"><input type="checkbox" data-planoex="${esc(t)}" ${p.ex.includes(t) ? 'checked' : ''}> ${esc(t)}</label>`).join('')}</div>` : '<p>Sem achados: o plano pode seguir a progressão normal.</p>'}
+  <label for="p-extra">Outros exercícios (um por linha)</label><textarea id="p-extra" placeholder="Ex.: Agachamento búlgaro 3x10">${esc(p.extra || '')}</textarea>
+  <fieldset class="opts" style="border:0;padding:0;margin:12px 0"><legend style="font-weight:600">Encaminhar ao fisioterapeuta? (obrigatório)</legend><div class="row">${[['nao', 'Não'], ['sim', 'Sim']].map(([v, l]) => `<label class="opt"><input type="radio" name="fisio" value="${v}" ${p.fisio === v ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+  <p class="small muted">Encaminhe se houver dor, perda súbita de força ou se a compensação não melhorar após 4 a 6 semanas de trabalho corretivo.</p></fieldset>
+  <div class="grid2"><div><label for="p-reav">Reavaliar em</label><select id="p-reav">${[2, 4, 6, 8, 12].map(w => `<option value="${w}" ${Number(p.reav) === w ? 'selected' : ''}>${w} semanas</option>`).join('')}</select></div></div>
+  <label for="p-msg">Mensagem para o aluno (aparece no relatório dele)</label><textarea id="p-msg" placeholder="Ex.: Muito bom! Nas próximas semanas vamos focar em manter os joelhos alinhados.">${esc(p.msg || '')}</textarea></section>`;
 }
 
-function relAluno(a, R, sozinho) {
-  const aprov = a.status === 'aprovada';
-  const pts = R.achados.slice(0, 3);
-  const lat = R.lat?.reps || [];
-  const amp = lat.length ? { max: Math.max(...lat.map(r => r.kneeMax)), sc: Math.max(...lat.map(r => r.kneeSC)) } : null;
-  const fro = R.fro?.reps || [];
-  const sim = fro.length ? { L: r1(fro.reduce((s, r) => s + r.L, 0) / fro.length), R: r1(fro.reduce((s, r) => s + r.R, 0) / fro.length) } : null;
-  return `<section class="card">${sozinho ? '<div class="row" style="justify-content:flex-end"><button data-act="home">Voltar</button></div>' : `<p class="note small">${aprov ? 'Este é o relatório que o aluno vê.' : 'Prévia: o aluno só vê depois que você aprovar.'}</p>`}
-  <h2>Seu agachamento em ${new Date(a.criado).toLocaleDateString('pt-BR')}</h2>
-  <div class="row"><div class="big">${R.media ?? '–'}</div><div><span class="pill ${zc(R.media)}">${R.media >= 90 ? 'Ótima execução' : R.media >= 60 ? 'Boa, com ajustes' : 'Precisa de ajustes'}</span><p class="small muted">Nota média de ${R.reps.length} repetições</p></div></div>
-  <div class="reps">${R.reps.map(r => `<span class="pill ${zc(r.nota)}">Rep ${r.i + 1}: ${r.nota}</span>`).join('')}</div>
-  ${amp ? `<h3>Amplitude</h3><p>Você desceu até <b>${amp.max}°</b> de flexão de joelho, e até <b>${amp.sc}°</b> sem compensar.</p>` : ''}
-  ${sim ? `<h3>Lado esquerdo e direito</h3><p class="small muted">Quanto o joelho entra para dentro da ponta do pé (menor é melhor)</p>${[['Esquerdo', sim.L], ['Direito', sim.R]].map(([n, v]) => `<div class="row" style="flex-wrap:nowrap"><span style="width:80px">${n}</span><div class="bar" style="flex:1"><i style="width:${clamp(v / 6 * 100, 2, 100)}%;background:var(--${v <= 1.5 ? 'g' : v <= 3.5 ? 'y' : 'r'})"></i></div><span style="width:60px;text-align:right">${v} cm</span></div>`).join('')}` : ''}
-  <h3>O que observar</h3>${pts.length ? `<ul>${pts.map(id => `<li>${esc(SIMPLES[id])}<br><span class="small muted">Músculos envolvidos: ${esc(MUSC[id])}</span></li>`).join('')}</ul>` : '<p>Execução dentro do ideal em todos os pontos avaliados.</p>'}
-  <p class="small muted">Seu professor vai conversar com você sobre os ajustes.</p></section>`;
+function etapaRel(a, R) {
+  return `<section class="card"><h2>5. Relatórios</h2><p class="small muted">Confira os dois relatórios. Baixe os PDFs ou aprove para enviar ao aluno.</p>
+  <div class="row">${a.status === 'aprovada' ? `<span class="pill z0">Aprovada em ${dataBR(a.aprovadoEm || Date.now())}</span>${a.origem === 'aluno' ? '<button data-act="relatorio">Enviar de novo ao aluno</button>' : ''}` : `<button class="pri" data-act="aprovar">Aprovar${a.origem === 'aluno' ? ' e enviar ao aluno' : ''}</button>`}
+  <button data-act="pdf" data-qual="prof">PDF do professor</button><button data-act="pdf" data-qual="aluno">PDF do aluno</button><span class="small muted" id="pdfmsg"></span></div></section>
+  <div class="tabs">${[['prof', 'Relatório do professor'], ['aluno', 'Relatório do aluno']].map(([q, t]) => `<button aria-selected="${(S.relQual || 'prof') === q}" data-act="relqual" data-q="${q}">${t}</button>`).join('')}</div>
+  ${(S.relQual || 'prof') === 'prof' ? relProf(a, R) : relAluno(a, R)}`;
+}
+
+// ---------- gráficos (SVG) ----------
+const HEX = ['#1fa35b', '#e8a400', '#e0352b'];
+const zi = n => n == null ? null : n >= 90 ? 0 : n >= 60 ? 1 : 2;
+function svgReps(R, alt = 200) {
+  const n = R.reps.length; if (!n) return '';
+  const W = 560, H = alt, L = 34, B = 26, T = 18, bw = Math.min(70, (W - L - 10) / n * 0.6), gap = (W - L - 10) / n;
+  const y = v => T + (H - T - B) * (1 - v / 100);
+  const ln = v => `<line x1="${L}" x2="${W - 6}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" stroke-opacity=".25" stroke-dasharray="4 4"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="currentColor" fill-opacity=".6">${v}</text>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Nota de cada repetição">${[0, 60, 90, 100].map(ln).join('')}
+  ${R.reps.map((r, i) => { const x = L + gap * i + (gap - bw) / 2, v = r.nota ?? 0; return `<rect x="${x}" y="${y(v)}" width="${bw}" height="${y(0) - y(v)}" rx="4" fill="${HEX[zi(r.nota) ?? 0]}"/><text x="${x + bw / 2}" y="${y(v) - 5}" text-anchor="middle" font-size="14" font-weight="600" fill="currentColor">${r.nota ?? '–'}</text><text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" font-size="12" fill="currentColor" fill-opacity=".7">Rep ${i + 1}</text>`; }).join('')}</svg>`;
+}
+function svgGauge(v) {
+  const cx = 110, cy = 105, r = 86;
+  const p = t => [cx - r * Math.cos(Math.PI * t), cy - r * Math.sin(Math.PI * t)];
+  const arc = (t0, t1, c) => { const [x0, y0] = p(t0), [x1, y1] = p(t1); return `<path d="M${r1(x0)} ${r1(y0)} A${r} ${r} 0 0 1 ${r1(x1)} ${r1(y1)}" stroke="${c}" stroke-width="16" fill="none"/>`; };
+  const [mx, my] = p(clamp((v ?? 0) / 100, 0, 1));
+  return `<svg class="gauge" viewBox="0 0 220 130" role="img" aria-label="Nota ${v ?? 'sem nota'} de 100">${arc(0, 0.6, HEX[2])}${arc(0.6, 0.9, HEX[1])}${arc(0.9, 1, HEX[0])}
+  ${v != null ? `<circle cx="${r1(mx)}" cy="${r1(my)}" r="11" fill="#fff" stroke="#151a16" stroke-width="3"/>` : ''}<text x="${cx}" y="${cy - 8}" text-anchor="middle" font-size="44" font-weight="700" fill="currentColor" font-family="Barlow Condensed, sans-serif">${v ?? '–'}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" font-size="12" fill="currentColor" fill-opacity=".7">de 100</text></svg>`;
+}
+function svgAmp(max, sc, obj) {
+  const W = 560, H = 120, L = 120, R0 = W - 16, M = 150, x = d => L + (R0 - L) * clamp(d, 0, M) / M;
+  const zona = obj?.min ? `<rect x="${x(obj.min)}" y="14" width="${x(M) - x(obj.min)}" height="70" fill="${HEX[0]}" fill-opacity=".16"/><text x="${x(obj.min) + 4}" y="12" font-size="11" fill="currentColor" fill-opacity=".75">faixa do objetivo</text>` : '';
+  const bar = (yy, d, lab, c) => `<text x="0" y="${yy + 15}" font-size="13" fill="currentColor">${lab}</text><rect x="${L}" y="${yy}" width="${x(d) - L}" height="22" rx="5" fill="${c}"/><text x="${x(d) + 6}" y="${yy + 16}" font-size="13" font-weight="600" fill="currentColor">${d}°</text>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Amplitude de flexão do joelho">${zona}
+  ${bar(22, max, 'Até onde desceu', '#7b8a80')}${bar(54, sc, 'Sem compensar', obj?.min ? HEX[sc >= obj.min ? 0 : sc >= obj.min - 10 ? 1 : 2] : '#0f5f3a')}
+  ${[0, 30, 60, 90, 120, 150].map(d => `<line x1="${x(d)}" x2="${x(d)}" y1="86" y2="92" stroke="currentColor" stroke-opacity=".4"/><text x="${x(d)}" y="106" text-anchor="middle" font-size="11" fill="currentColor" fill-opacity=".65">${d}°</text>`).join('')}</svg>`;
+}
+function svgEvol(pts) {
+  if (pts.length < 2) return '';
+  const W = 560, H = 170, L = 34, B = 26, T = 14, n = pts.length;
+  const xx = i => L + 20 + (W - L - 50) * (n === 1 ? 0.5 : i / (n - 1)), y = v => T + (H - T - B) * (1 - v / 100);
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução da nota">${[0, 60, 90].map(v => `<line x1="${L}" x2="${W - 6}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" stroke-opacity=".2" stroke-dasharray="4 4"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="currentColor" fill-opacity=".6">${v}</text>`).join('')}
+  <polyline points="${pts.map((p, i) => `${xx(i)},${y(p.v)}`).join(' ')}" fill="none" stroke="#0f5f3a" stroke-width="3"/>
+  ${pts.map((p, i) => `<circle cx="${xx(i)}" cy="${y(p.v)}" r="6" fill="${HEX[zi(p.v)]}"/><text x="${xx(i)}" y="${y(p.v) - 10}" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">${p.v}</text><text x="${xx(i)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="currentColor" fill-opacity=".7">${dataBR(p.t)}</text>`).join('')}</svg>`;
+}
+const barra = (lab, v, max, txt, cor) => `<div class="hbar"><span>${esc(lab)}</span><div class="bar"><i style="width:${clamp(v / max * 100, 2, 100)}%;background:${cor}"></i></div><b>${txt}</b></div>`;
+
+function dadosAmp(R) { const lat = R.lat?.reps || []; return lat.length ? { max: Math.max(...lat.map(r => r.kneeMax)), sc: Math.max(...lat.map(r => r.kneeSC)) } : null; }
+function dadosLR(R) { const fro = R.fro?.reps || []; return fro.length ? { L: r1(fro.reduce((s, r) => s + r.L, 0) / fro.length), R: r1(fro.reduce((s, r) => s + r.R, 0) / fro.length) } : null; }
+function historico(a) {
+  const nome = (a.nome || '').trim().toLowerCase();
+  const xs = Object.values(S.analises).filter(x => x.id !== a.id && (x.dono || 'prof') === (S.mode) && x.status === 'aprovada' && (x.nome || '').trim().toLowerCase() === nome && x.criado < a.criado);
+  const pts = xs.map(x => ({ t: x.criado, v: safeAnalyze(x)?.media })).filter(p => Number.isFinite(p.v)).sort((p, q) => p.t - q.t).slice(-5);
+  const v = analyze(a).media; if (Number.isFinite(v)) pts.push({ t: a.criado, v });
+  return pts;
+}
+function reavData(a) { const p = planoDe(a); return dataBR((a.aprovadoEm || Date.now()) + Number(p.reav || 6) * 7 * 864e5); }
+
+// ---------- relatório do professor ----------
+function resumoProf(a, R) {
+  const p = planoDe(a), ex = exerciciosDe(a);
+  const achados = R.achados.map(id => `${CR[id].nome.toLowerCase()} (${R.media_crit[id].score})`);
+  const conf = []; for (const id of R.achados) HIP[id].hip.forEach((t, j) => { if (a.pend?.[id + '-' + j]?.st === 'conf') conf.push(t.toLowerCase()); });
+  return `${esc(a.nome || 'O aluno')} foi passível de nota <b>${R.media ?? '–'}</b> (${faixa(R.media)}) em ${R.reps.length} repetições${R.faltam.length ? ', nota parcial' : ''}. `
+    + (achados.length ? `Os pontos que baixaram a nota foram: ${esc(achados.join('; '))}. ` : 'Todos os critérios ficaram no verde. ')
+    + (conf.length ? `Causas confirmadas: ${esc(conf.join('; '))}. ` : '')
+    + (ex.length ? `Com isso, vamos trabalhar com: <b>${esc(ex.join('; '))}</b>. ` : '')
+    + `Reavaliação em ${esc(p.reav)} semanas (${reavData(a)}). ${p.fisio === 'sim' ? '<b>Encaminhar ao fisioterapeuta.</b>' : p.fisio === 'nao' ? 'Sem encaminhamento ao fisioterapeuta.' : ''}`;
+}
+function relProf(a, R) {
+  const p = planoDe(a), amp = dadosAmp(R), lr = dadosLR(R), ex = exerciciosDe(a);
+  const cell = x => x ? `<td><span class="pill z${x.zone}">${x.score}</span><br><span class="small muted">${x.val} ${x.un}</span></td>` : '<td>–</td>';
+  return `<article class="rel"><div class="blk relhead"><div><p class="small muted" style="margin:0">Relatório do professor · Agachamento livre</p><h2>${esc(a.nome || 'Aluno')}</h2><p class="small">${dataBR(a.criado)} · ${esc(a.altura)} cm · ${a.origem === 'aluno' ? 'gravado pelo aluno' : 'gravado pelo professor'} · objetivo: ${esc(OBJ[a.objetivo]?.nome || '–')}${a.historico ? ` · dor/lesão: ${esc(a.historico)}` : ''}</p></div>${svgGauge(R.media)}</div>
+  <div class="blk resumo"><h3>Resumo</h3><p>${resumoProf(a, R)}</p></div>
+  <div class="blk"><h3>Nota por repetição</h3>${svgReps(R)}<p class="small muted">Queda da primeira para a última: ${R.queda > 0 ? R.queda + ' pontos' : 'sem queda'}.${R.faltam.length ? ` Faltou: ${esc(R.faltam.join(', '))}.` : ''}</p></div>
+  <div class="blk"><h3>Critérios por repetição</h3><div class="scroll"><table class="notas"><thead><tr><th>Critério</th><th>Peso</th>${R.reps.map(r => `<th>Rep ${r.i + 1}</th>`).join('')}<th>Média</th></tr></thead><tbody>
+  ${CRIT.map(c => `<tr><td>${esc(c.nome)}</td><td>${c.peso}</td>${R.reps.map(r => cell(r.C[c.id])).join('')}<td>${R.media_crit[c.id] ? `<b>${R.media_crit[c.id].score}</b>` : '–'}</td></tr>`).join('')}
+  <tr><td><b>Nota da repetição</b></td><td></td>${R.reps.map(r => `<td><b>${r.nota ?? '–'}</b>${r.ajuste ? '<br><span class="small muted">ajustada</span>' : ''}</td>`).join('')}<td><b>${R.media ?? '–'}</b></td></tr></tbody></table></div></div>
+  ${amp || lr ? `<div class="blk"><h3>Medidas</h3>${amp ? svgAmp(amp.max, amp.sc, OBJ[a.objetivo]) : ''}${amp && amp.max - amp.sc > 8 ? '<p class="small">Ganha amplitude compensando: diferença de ' + (amp.max - amp.sc) + '° entre a amplitude máxima e a sem compensação.</p>' : ''}
+  ${lr ? `<p class="small muted" style="margin-bottom:4px">Joelho para dentro da ponta do pé (média das repetições)</p>${barra('Esquerdo', lr.L, 6, lr.L + ' cm', HEX[zi(lr.L <= 1.5 ? 95 : lr.L <= 3.5 ? 70 : 30)])}${barra('Direito', lr.R, 6, lr.R + ' cm', HEX[zi(lr.R <= 1.5 ? 95 : lr.R <= 3.5 ? 70 : 30)])}` : ''}</div>` : ''}
+  <div class="blk"><h3>Achados e causas</h3>${R.achados.length ? R.achados.map(id => `<div class="achado"><p><b>${esc(CR[id].nome)}</b> <span class="pill ${zc(R.media_crit[id].score)}">${R.media_crit[id].score}</span><br><span class="small">Músculos: ${esc(MUSC[id])}</span></p><ul class="small">${HIP[id].hip.map((t, j) => { const q = a.pend?.[id + '-' + j] || {}; return `<li>${esc(t)}: <b>${STLAB[q.st] || 'sem resposta'}</b>${q.nota ? ` · ${esc(q.nota)}` : ''}</li>`; }).join('')}</ul></div>`).join('') : '<p>Nenhuma compensação relevante.</p>'}</div>
+  <div class="blk"><h3>Plano de treino</h3>${ex.length ? `<ol>${ex.map(t => `<li>${esc(t)}</li>`).join('')}</ol>` : '<p>Seguir a progressão normal.</p>'}<p>Fisioterapeuta: <b>${p.fisio === 'sim' ? 'encaminhar' : p.fisio === 'nao' ? 'não' : 'não respondido'}</b> · Reavaliação: <b>${esc(p.reav)} semanas (${reavData(a)})</b></p>${p.msg ? `<p class="small">Mensagem ao aluno: “${esc(p.msg)}”</p>` : ''}</div>
+  <div class="blk"><h3>Qualidade da captura e ajustes</h3>${['lateral', 'frontal'].filter(k => a.views?.[k]).map(k => `<p class="small"><b>Vista ${k}</b> (${a.views[k].dur}s): ${(a.views[k].check || []).map(i => `${esc(i.nome)} ${i.st === 'ok' ? '✓' : i.st === 'aviso' ? '(atenção)' : '(refazer)'}`).join(' · ')}</p>`).join('')}
+  <p class="small">Pontos corrigidos à mão: ${a.correcoes || 0}. Notas ajustadas: ${Object.keys(a.ajustes || {}).length ? Object.entries(a.ajustes).map(([i, o]) => `rep ${Number(i) + 1} → ${o.nota}${o.motivo ? ` (${esc(o.motivo)})` : ''}`).join('; ') : 'nenhuma'}.</p>
+  <p class="small muted">Critérios e faixas: especificação do app. As causas são hipóteses confirmadas ou descartadas pelo professor.</p></div></article>`;
+}
+
+// ---------- relatório do aluno ----------
+function relAluno(a, R) {
+  const amp = dadosAmp(R), lr = dadosLR(R), p = planoDe(a), obj = OBJ[a.objetivo];
+  const fortes = CRIT.filter(c => R.media_crit[c.id] && R.media_crit[c.id].score >= 90).map(c => c.id);
+  const melhorar = R.achados.slice().sort((x, y) => R.media_crit[x].score - R.media_crit[y].score);
+  const evo = historico(a);
+  const prev = S.mode !== 'aluno' && a.status !== 'aprovada' ? '<p class="note small">Prévia: o aluno só recebe depois que você aprovar.</p>' : '';
+  return `${prev}<article class="rel"><div class="blk relhead"><div><p class="small muted" style="margin:0">Seu relatório de agachamento</p><h2>${esc(a.nome ? 'Olá, ' + a.nome.split(' ')[0] + '!' : 'Olá!')}</h2><p>Análise de ${dataBR(a.criado)}. Sua nota foi <b>${R.media ?? '–'}</b>: <b>${faixa(R.media)}</b>.</p></div>${svgGauge(R.media)}</div>
+  <div class="blk"><h3>Como ler a nota</h3><div class="legenda"><span><i style="background:${HEX[0]}"></i><b>90 a 100</b> ótima execução</span><span><i style="background:${HEX[1]}"></i><b>60 a 89</b> boa, com ajustes</span><span><i style="background:${HEX[2]}"></i><b>0 a 59</b> precisa de ajustes</span></div></div>
+  <div class="blk"><h3>Cada repetição</h3>${svgReps(R, 180)}<p class="small muted">${R.queda >= 10 ? `Sua nota caiu ${R.queda} pontos da primeira para a última repetição: o cansaço pesa no final da série.` : 'Você manteve a qualidade do começo ao fim da série.'}</p></div>
+  <div class="blk"><h3>Seu resultado em cada ponto</h3>${CRIT.filter(c => R.media_crit[c.id]).map(c => barra(NOME_SIMPLES[c.id], R.media_crit[c.id].score, 100, R.media_crit[c.id].score, HEX[zi(R.media_crit[c.id].score)])).join('')}</div>
+  ${fortes.length ? `<div class="blk"><h3>O que você já faz bem</h3><ul class="ok">${fortes.map(id => `<li>${esc(FORTE[id])}</li>`).join('')}</ul></div>` : ''}
+  <div class="blk"><h3>O que vamos melhorar</h3>${melhorar.length ? melhorar.map(id => `<div class="melhor"><p><b>${esc(SIMPLES[id])}</b></p><p class="small"><b>Por que importa:</b> ${esc(PORQUE[id])}</p><p class="small"><b>Dica:</b> ${esc(DICA[id])}</p><p class="small muted">Músculos envolvidos: ${esc(MUSC_SIMPLES[id])}</p></div>`).join('') : '<p>Nada a corrigir agora: sua execução ficou dentro do ideal em todos os pontos avaliados.</p>'}</div>
+  ${amp ? `<div class="blk"><h3>Profundidade</h3>${svgAmp(amp.max, amp.sc, obj)}<p class="small">Você desceu até <b>${amp.max}°</b> de dobra do joelho, e até <b>${amp.sc}°</b> mantendo a postura.${obj?.min ? (amp.sc >= obj.min ? ' Isso já está na faixa ideal para o seu objetivo.' : ` Para o seu objetivo, o ideal é a partir de ${obj.min}° sem compensar.`) : ''}</p></div>` : ''}
+  ${lr ? `<div class="blk"><h3>Lado esquerdo e direito</h3><p class="small muted" style="margin-bottom:4px">Quanto o joelho vai para dentro (menor é melhor)</p>${barra('Esquerdo', lr.L, 6, lr.L + ' cm', HEX[zi(lr.L <= 1.5 ? 95 : lr.L <= 3.5 ? 70 : 30)])}${barra('Direito', lr.R, 6, lr.R + ' cm', HEX[zi(lr.R <= 1.5 ? 95 : lr.R <= 3.5 ? 70 : 30)])}<p class="small">${Math.abs(lr.L - lr.R) >= 1.5 ? `O joelho ${lr.L > lr.R ? 'esquerdo' : 'direito'} entra mais que o outro.` : 'Os dois lados estão parecidos.'}</p></div>` : ''}
+  ${evo.length >= 2 ? `<div class="blk"><h3>Sua evolução</h3>${svgEvol(evo)}</div>` : ''}
+  <div class="blk msg"><h3>Recado do professor</h3><p>${p.msg ? esc(p.msg) : 'Vamos conversar sobre os ajustes no próximo treino.'}</p><p class="small"><b>Próxima avaliação:</b> em ${esc(p.reav)} semanas (por volta de ${reavData(a)}).</p></div></article>`;
+}
+
+// ---------- PDF ----------
+let pdfLib = null;
+function carregaPdf() {
+  pdfLib ??= new Promise((res, rej) => { const s = document.createElement('script'); s.src = './vendor/html2pdf.bundle.min.js'; s.onload = () => res(window.html2pdf); s.onerror = () => { pdfLib = null; rej(new Error('não carregou o gerador de PDF')); }; document.head.append(s); });
+  return pdfLib;
+}
+async function gerarPdf(a, qual) {
+  const R = analyze(a);
+  const lib = await carregaPdf();
+  const wrap = document.createElement('div'), box = document.createElement('div');
+  wrap.className = 'pdfwrap'; box.className = 'pdfbox'; wrap.append(box);
+  box.innerHTML = (qual === 'prof' ? relProf(a, R) : relAluno(a, R).replace(/^<p class="note[^]*?<\/p>/, '')) + `<p class="pdfrod">Gerado em ${new Date().toLocaleString('pt-BR')} · protótipo de análise de agachamento</p>`;
+  document.body.append(wrap);
+  try {
+    await document.fonts?.ready;
+    const nome = `${qual === 'prof' ? 'relatorio-professor' : 'relatorio-aluno'}-${slug(a.nome)}-${new Date(a.criado).toISOString().slice(0, 10)}.pdf`;
+    const blob = await lib().set({ margin: [10, 10, 12, 10], image: { type: 'jpeg', quality: 0.92 }, html2canvas: { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: ['.blk', '.achado', '.melhor', 'tr'] } }).from(box).outputPdf('blob');
+    return new File([blob], nome, { type: 'application/pdf' });
+  } finally { wrap.remove(); }
 }
 
 // ---------- player e correção ----------
@@ -595,13 +773,27 @@ function segsFrontal(a, R, i) {
   const c = q => q == null ? COL[0] : COL[q];
   return [[P.lsh, P.rsh, NEU], [P.lhip, P.rhip, c(z?.hip)], [P.lsh, P.lhip, NEU], [P.rsh, P.rhip, NEU], [P.lhip, P.lkn, c(z?.l)], [P.lkn, P.lank, c(z?.l)], [P.rhip, P.rkn, c(z?.r)], [P.rkn, P.rank, c(z?.r)], [P.lank, P.lft, NEU], [P.rank, P.rft, NEU], [P.lsh, P.lel, NEU], [P.lel, P.lwr, NEU], [P.rsh, P.rel, NEU], [P.rel, P.rwr, NEU]];
 }
+function visiveis(R, k) {
+  if (k !== 'lateral') return KEEP.map((_, j) => j);
+  const sd = R.lat?.side || 'l';
+  return [P.nose, ...['sh', 'el', 'wr', 'hip', 'kn', 'ank', 'he', 'ft'].map(n => P[sd + n])];
+}
+function fundo(ctx, W, H) {
+  ctx.fillStyle = '#0b0d0c'; ctx.fillRect(0, 0, W, H);
+  const q = W / 16;
+  ctx.lineWidth = 1;
+  for (let n = 0, x = 0; x <= W; n++, x = n * q) { ctx.strokeStyle = n % 4 ? 'rgba(255,255,255,.06)' : 'rgba(255,255,255,.13)'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let n = 0, y = H; y >= 0; n++, y = H - n * q) { ctx.strokeStyle = n % 4 ? 'rgba(255,255,255,.06)' : 'rgba(255,255,255,.13)'; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+}
+// quadro mais próximo com pose detectada (até 0,4 s), para o esqueleto não piscar
+function perto(V, i, max = 6) { for (let d = 0; d <= max; d++) { if (V.frames[i - d]?.p) return i - d; if (V.frames[i + d]?.p) return i + d; } return i; }
 function drawSkel(ctx, a, R, k, i, W, H, hi) {
-  const f = a.views[k].frames[i]; if (!f?.p) return;
+  i = perto(a.views[k], i); const f = a.views[k].frames[i]; if (!f?.p) return;
   const X = j => f.p[j * 3] * W, Y = j => f.p[j * 3 + 1] * H;
   ctx.lineCap = 'round'; ctx.lineWidth = Math.max(3, W / 160);
   for (const [p1, p2, col] of (k === 'lateral' ? segsLateral : segsFrontal)(a, R, i)) { ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(X(p1), Y(p1)); ctx.lineTo(X(p2), Y(p2)); ctx.stroke(); }
   const rad = Math.max(4, W / 110);
-  for (let j = 0; j < KEEP.length; j++) { ctx.fillStyle = hi === j ? '#ffd400' : '#fff'; ctx.beginPath(); ctx.arc(X(j), Y(j), hi === j ? rad * 1.8 : rad, 0, 7); ctx.fill(); }
+  for (const j of visiveis(R, k)) { ctx.fillStyle = hi === j ? '#ffd400' : '#fff'; ctx.beginPath(); ctx.arc(X(j), Y(j), hi === j ? rad * 1.8 : rad, 0, 7); ctx.fill(); }
 }
 function videoSrc(a, k) { return S.sess[a.id]?.[k]?.url || null; }
 
@@ -626,7 +818,7 @@ function setupPlayer(a, R) {
     last = ts;
     const t = tNow(), i = clamp(Math.round(t / STEP), 0, V.frames.length - 1);
     ctx.clearRect(0, 0, W, H);
-    if (!useVid || S.soEsq) { ctx.fillStyle = '#0b0d0c'; ctx.fillRect(0, 0, W, H); }
+    if (!useVid || S.soEsq) fundo(ctx, W, H);
     drawSkel(ctx, a, R, k, i, W, H);
     seek.value = String(r0(t / dur * 1000));
     loop = requestAnimationFrame(frame);
@@ -646,20 +838,23 @@ function setupFix(a, R) {
   const k = S.vista, V = a.views[k], vid = document.getElementById('vid'), ov = document.getElementById('ov');
   const rep = R.reps[Math.min(S.rep, R.reps.length - 1)][k === 'lateral' ? 'lat' : 'fro'];
   if (!rep) return;
-  const i = rep.b, W = V.w, H = V.h;
+  const i = perto(V, rep.b), W = V.w, H = V.h;
   ov.width = W; ov.height = H;
   const ctx = ov.getContext('2d');
   const src = videoSrc(a, k);
   let drag = null, hi = null;
-  const draw = () => { ctx.clearRect(0, 0, W, H); if (!src || S.soEsq) { ctx.fillStyle = '#0b0d0c'; ctx.fillRect(0, 0, W, H); } drawSkel(ctx, a, R, k, i, W, H, hi); };
+  const draw = () => { ctx.clearRect(0, 0, W, H); if (!src || S.soEsq) fundo(ctx, W, H); drawSkel(ctx, a, R, k, i, W, H, hi); };
   if (src) { vid.src = src; vid.onloadeddata = () => { vid.currentTime = V.frames[i].t; }; vid.onseeked = draw; vid.onerror = () => { vid.style.display = 'none'; ov.style.position = 'static'; draw(); }; }
   else { vid.style.display = 'none'; ov.style.position = 'static'; ov.style.width = '100%'; }
+  if (src) vid.style.visibility = S.soEsq ? 'hidden' : 'visible';
   draw();
+  const so = document.getElementById('soesq');
+  if (so) so.onchange = () => { S.soEsq = so.checked; if (src) vid.style.visibility = S.soEsq ? 'hidden' : 'visible'; draw(); };
   const pos = e => { const b = ov.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height]; };
   ov.onpointerdown = e => {
     const [x, y] = pos(e), f = V.frames[i]; if (!f.p) return;
     let best = -1, bd = 1e9;
-    for (let j = 0; j < KEEP.length; j++) { const d = Math.hypot((f.p[j * 3] - x) * W, (f.p[j * 3 + 1] - y) * H); if (d < bd) { bd = d; best = j; } }
+    for (const j of visiveis(R, k)) { const d = Math.hypot((f.p[j * 3] - x) * W, (f.p[j * 3 + 1] - y) * H); if (d < bd) { bd = d; best = j; } }
     if (bd > W / 12) return;
     drag = { j: best, x0: f.p[best * 3], y0: f.p[best * 3 + 1] }; hi = best; ov.setPointerCapture(e.pointerId); draw();
   };
@@ -683,8 +878,7 @@ function after() {
   if (loop) { cancelAnimationFrame(loop); loop = null; }
   if (S.view === 'analise' && S.cur && S.mode !== 'aluno') {
     const R = analyze(S.cur);
-    if (S.tab === 'video' && document.getElementById('ov')) setupPlayer(S.cur, R);
-    if (S.tab === 'corrigir' && document.getElementById('ov')) setupFix(S.cur, R);
+    if (document.getElementById('ov')) (S.fix ? setupFix : setupPlayer)(S.cur, R);
   }
 }
 
@@ -702,7 +896,7 @@ app.addEventListener('click', async e => {
     S.view = 'nova'; render();
   } else if (act === 'home') { S.view = 'home'; S.draft = null; S.cur = null; render(); }
   else if (act === 'modo') { S.mode = S.mode === 'aluno' ? 'prof' : 'aluno'; S.msg = null; try { localStorage.setItem('agach-modo', S.mode); } catch (e) {} S.view = 'home'; render(); }
-  else if (act === 'abrir') { const doc = S.analises[b.dataset.id]; if (!doc) return; S.cur = carregar(doc); await videosDe(S.cur); S.msg = null; S.view = 'analise'; S.tab = 'video'; S.rep = 0; S.vista = null; render(); }
+  else if (act === 'abrir') { const doc = S.analises[b.dataset.id]; if (!doc) return; S.cur = carregar(doc); await videosDe(S.cur); S.msg = null; S.view = 'analise'; S.etapa = null; S.fix = false; S.faltou = null; S.relQual = 'prof'; S.rep = 0; S.vista = null; render(); }
   else if (act === 'reenviar') { S.cur = carregar(S.analises[b.dataset.id]); await videosDe(S.cur); S.view = 'enviar'; render(); }
   else if (act === 'enviar') {
     const a = S.cur, files = [pacote(a, 'envio')];
@@ -711,16 +905,34 @@ app.addEventListener('click', async e => {
     S.msg = r === 'ok' ? 'Enviado. Quando o professor revisar, ele manda o relatório para você importar aqui.' : r === 'baixado' ? 'Os arquivos foram baixados; envie-os ao professor pelo WhatsApp como documento.' : 'Envio cancelado.';
     render();
   } else if (act === 'relatorio') {
-    const r = await compartilhar([pacote(S.cur, 'relatorio')], 'Relatório de agachamento');
+    const files = [pacote(S.cur, 'relatorio')]; try { files.push(await gerarPdf(S.cur, 'aluno')); } catch (e) {}
+    const r = await compartilhar(files, 'Relatório de agachamento');
     S.msg = r === 'ok' ? 'Relatório enviado. O aluno importa o arquivo no modo aluno.' : r === 'baixado' ? 'Arquivo baixado; envie ao aluno pelo WhatsApp como documento.' : 'Envio cancelado.';
     render();
   }
-  else if (act === 'tab') { S.tab = b.dataset.tab; render(); }
+  else if (act === 'etapa') { S.etapa = Number(b.dataset.i); S.faltou = null; S.fix = false; render(); scrollTo(0, 0); }
+  else if (act === 'confirmar') {
+    const a = S.cur, k = b.dataset.k, R = analyze(a);
+    lerPlano();
+    const f = faltaEtapa(a, R, k);
+    if (f.length) { S.faltou = f.join('; '); render(); document.querySelector('[role=alert]')?.scrollIntoView({ block: 'center' }); return; }
+    a.etapas ??= {}; a.etapas[k] = true; S.faltou = null; S.fix = false;
+    await salvar(a); S.etapa = Math.min(S.etapa + 1, ETAPAS.length - 1); render(); scrollTo(0, 0);
+  }
+  else if (act === 'fix') { S.fix = !S.fix; render(); }
+  else if (act === 'relqual') { S.relQual = b.dataset.q; render(); }
+  else if (act === 'pdf') {
+    const out = document.getElementById('pdfmsg'), a = S.cur;
+    b.disabled = true; if (out) out.textContent = 'Gerando o PDF…';
+    try { const f = await gerarPdf(a, b.dataset.qual); const r = await compartilhar([f], f.name); if (out) out.textContent = r === 'ok' ? 'PDF compartilhado.' : r === 'baixado' ? 'PDF baixado.' : 'Cancelado.'; }
+    catch (err) { if (out) out.textContent = 'Não foi possível gerar o PDF: ' + (err?.message || err); }
+    b.disabled = false;
+  }
   else if (act === 'vista') { S.vista = b.dataset.v; render(); }
   else if (act === 'rep') { S.rep = Number(b.dataset.rep); render(); }
   else if (act === 'lento') { S.lento = !S.lento; render(); }
   else if (act === 'concluir') concluir();
-  else if (act === 'aprovar') { S.cur.status = 'aprovada'; S.cur.aprovadoEm = Date.now(); await salvar(S.cur); if (S.cur.origem === 'aluno') { const r = await compartilhar([pacote(S.cur, 'relatorio')], 'Relatório de agachamento'); S.msg = r === 'ok' ? 'Relatório enviado ao aluno.' : r === 'baixado' ? 'Arquivo do relatório baixado; envie ao aluno pelo WhatsApp como documento.' : 'Aprovada. Use "Enviar relatório ao aluno" quando quiser mandar.'; } render(); }
+  else if (act === 'aprovar') { S.cur.status = 'aprovada'; S.cur.aprovadoEm = Date.now(); await salvar(S.cur); if (S.cur.origem === 'aluno') { const out = document.getElementById('pdfmsg'); if (out) out.textContent = 'Gerando o PDF do aluno…'; const files = [pacote(S.cur, 'relatorio')]; try { files.push(await gerarPdf(S.cur, 'aluno')); } catch (e) {} const r = await compartilhar(files, 'Relatório de agachamento'); S.msg = r === 'ok' ? 'Relatório enviado ao aluno.' : r === 'baixado' ? 'Arquivo do relatório baixado; envie ao aluno pelo WhatsApp como documento.' : 'Aprovada. Use "Enviar relatório ao aluno" quando quiser mandar.'; } render(); }
   else if (act === 'pend') {
     const a = S.cur; a.pend ??= {};
     const k = b.dataset.k, cur = a.pend[k] || {};
@@ -740,25 +952,36 @@ app.addEventListener('change', async e => {
     const file = t.files?.[0]; if (!file) return;
     lerForm();
     const d = S.draft, k = t.dataset.slot;
-    d.erro = null; d.busy = { p: 0, msg: 'Preparando…' }; render();
+    d.erro = null; d.erroSlot = null; d.busy = { slot: k, p: 0, msg: 'Preparando…' }; render();
+    document.querySelector('.busy')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     try {
       let lastR = 0;
-      const v = await processVideo(file, (p, msg) => { d.busy = { p, msg: `Vista ${k}: ${msg}` }; const now = Date.now(); if (now - lastR > 300) { lastR = now; render(); } });
+      const v = await processVideo(file, (p, msg) => { d.busy = { slot: k, p, msg: `Vista ${k}: ${msg}` }; const now = Date.now(); if (now - lastR > 300) { lastR = now; render(); } });
       v.check = checklist(v, k);
       v.file = file;
       d.views[k] = v;
-    } catch (err) { d.erro = 'Não foi possível analisar o vídeo: ' + (err?.message || err); }
+    } catch (err) { d.erro = 'Não foi possível analisar o vídeo: ' + (err?.message || err); d.erroSlot = k; }
     d.busy = null; render();
   } else if (t.id === 'imp') { if (t.files?.length) await importar(t.files);
   } else if (t.id === 'comvideo') { S.comVideo = t.checked;
-  } else if (t.id === 'a-obj') { S.cur.objetivo = t.value; await salvar(S.cur); render(); }
+  } else if (t.id === 'a-obj') { S.cur.objetivo = t.value; S.faltou = null; await salvar(S.cur); render(); }
+  else if (t.dataset.planoex != null || t.name === 'fisio' || ['p-extra', 'p-msg', 'p-reav'].includes(t.id)) { lerPlano(); await salvar(S.cur); }
   else if (t.dataset.pendnota) { const a = S.cur; a.pend ??= {}; a.pend[t.dataset.pendnota] = { ...(a.pend[t.dataset.pendnota] || {}), nota: t.value }; await salvar(a); }
 });
 
+function lerPlano() {
+  const a = S.cur; if (!a || S.view !== 'analise') return;
+  const p = planoDe(a), g = id => document.getElementById(id);
+  if (g('p-extra')) p.extra = g('p-extra').value;
+  if (g('p-msg')) p.msg = g('p-msg').value;
+  if (g('p-reav')) p.reav = Number(g('p-reav').value);
+  const fi = document.querySelector('input[name=fisio]:checked'); if (fi) p.fisio = fi.value;
+  const ex = [...document.querySelectorAll('[data-planoex]')]; if (ex.length) p.ex = ex.filter(x => x.checked).map(x => x.dataset.planoex);
+}
 async function concluir() {
   lerForm();
   const d = S.draft;
-  if (!d.nome || !(Number(d.altura) > 100)) { d.erro = 'Preencha o nome e a altura em centímetros (a altura é usada para converter medidas em cm).'; render(); return; }
+  if (!d.nome || !(Number(d.altura) > 100)) { d.erroSlot = null; d.erro = 'Preencha o nome e a altura em centímetros (a altura é usada para converter medidas em cm).'; render(); return; }
   if (S.mode === 'aluno') { S.perfil = { nome: d.nome, altura: d.altura }; try { localStorage.setItem('agach-perfil', JSON.stringify(S.perfil)); } catch (e) {} }
   const id = uid();
   const a = { id, nome: d.nome, altura: Number(d.altura), objetivo: d.objetivo || 'nenhum', historico: d.historico || '', criado: Date.now(), origem: S.mode === 'aluno' ? 'aluno' : 'professor', dono: S.mode, status: 'revisar', views: {}, pend: {}, ajustes: {} };
@@ -772,7 +995,7 @@ async function concluir() {
   await salvar(a);
   S.draft = null; S.msg = null; S.cur = a;
   if (S.mode === 'aluno') { S.view = 'enviar'; render(); return; }
-  S.view = 'analise'; S.tab = 'video'; S.rep = 0; S.vista = null; render();
+  S.view = 'analise'; S.etapa = null; S.fix = false; S.faltou = null; S.relQual = 'prof'; S.rep = 0; S.vista = null; render();
 }
 function alertBox(msg) { const p = document.createElement('p'); p.className = 'note'; p.textContent = msg; app.prepend(p); }
 

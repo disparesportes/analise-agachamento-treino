@@ -762,8 +762,8 @@ function etapaPontos(a, R) {
   <p class="small muted">Assista à série. Se um ponto sair da articulação, toque em <b>Corrigir pontos</b> e arraste-o no quadro mais baixo da repetição.</p>
   <div class="row" style="justify-content:space-between">${vistaTabs(a, k)}
   <div class="row"><label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="soesq" style="width:auto;min-height:0" ${S.soEsq ? 'checked' : ''}> Só esqueleto (com grade)</label><button data-act="fix" aria-pressed="${!!S.fix}">${S.fix ? 'Voltar a assistir' : 'Corrigir pontos'}</button></div></div>
-  <div class="stage" id="stage" style="margin-top:10px"><div class="frame"><video id="vid" playsinline muted></video><canvas class="ov" id="ov"></canvas></div></div>
-  ${S.fix ? `<p class="small" style="margin-top:10px">Quadro mais baixo da repetição ${Math.min(S.rep, Math.max(0, rv(R, k).length - 1)) + 1} da vista ${k}. A correção vale para 0,4 s antes e depois, e a nota é recalculada.</p><p class="small muted" id="fixmsg">${a.correcoes ? `${a.correcoes} correção(ões) feitas nesta análise.` : 'Nenhuma correção feita.'}</p>`
+  <div class="stage" id="stage" style="margin-top:10px"><div class="frame"><video id="vid" playsinline muted></video><canvas class="ov" id="ov"></canvas>${S.fix ? '<canvas id="lupa" class="lupa" aria-hidden="true"></canvas>' : ''}</div></div>
+  ${S.fix ? `<p class="small" style="margin-top:10px">Quadro mais baixo da repetição ${Math.min(S.rep, Math.max(0, rv(R, k).length - 1)) + 1} da vista ${k}. Ao arrastar, uma lupa mostra a região ampliada com uma mira: solte quando a mira estiver sobre a articulação. A correção vale para 0,4 s antes e depois, e a nota é recalculada.</p><p class="small muted" id="fixmsg">${a.correcoes ? `${a.correcoes} correção(ões) feitas nesta análise.` : 'Nenhuma correção feita.'}</p>`
     : `<div class="row" style="margin-top:10px"><button id="playbtn">Reproduzir</button><button data-act="lento">Velocidade ${S.lento ? '0,5x' : '1x'}</button><input type="range" id="seek" min="0" max="1000" value="0" style="flex:1" aria-label="Posição no vídeo"></div>`}
   ${repButtons(R, k)}<p class="small muted">Cada vista é uma gravação separada, com as suas próprias repetições e a sua própria nota. Verde: dentro do ideal. Amarelo: aceitável. Vermelho: fora do padrão. Na vista lateral aparecem só os pontos do lado voltado para a câmera.</p>
   ${chk.length ? `<h3>Qualidade da gravação (vista ${k})</h3><div class="row">${chk.map(i => `<span class="pill ${i.st === 'ok' ? 'z0' : i.st === 'aviso' ? 'z1' : 'z2'}">${esc(i.nome)}</span>`).join('')}</div>` : ''}</section>`;
@@ -970,17 +970,18 @@ const COL = ['#1fa35b', '#e8a400', '#e0352b'], NEU = 'rgba(255,255,255,.75)';
 function segsLateral(a, R, i) {
   const z = R.lat?.zones[i], sd = R.lat?.side || 'l';
   const c = q => q == null ? COL[0] : COL[q];
-  return [[P[sd + 'sh'], P[sd + 'hip'], c(z?.trunk)], [P[sd + 'hip'], P[sd + 'kn'], c(null)], [P[sd + 'kn'], P[sd + 'ank'], c(z?.shin)], [P[sd + 'ank'], P[sd + 'ft'], c(z?.foot)], [P[sd + 'sh'], P[sd + 'el'], NEU], [P[sd + 'el'], P[sd + 'wr'], NEU], [P.nose, P[sd + 'sh'], NEU]];
+  return [[P[sd + 'sh'], P[sd + 'hip'], c(z?.trunk)], [P[sd + 'hip'], P[sd + 'kn'], c(null)], [P[sd + 'kn'], P[sd + 'ank'], c(z?.shin)], [P[sd + 'ank'], P[sd + 'ft'], c(z?.foot)]];
 }
 function segsFrontal(a, R, i) {
   const z = R.fro?.zones[i];
   const c = q => q == null ? COL[0] : COL[q];
-  return [[P.lsh, P.rsh, NEU], [P.lhip, P.rhip, c(z?.hip)], [P.lsh, P.lhip, NEU], [P.rsh, P.rhip, NEU], [P.lhip, P.lkn, c(z?.l)], [P.lkn, P.lank, c(z?.l)], [P.rhip, P.rkn, c(z?.r)], [P.rkn, P.rank, c(z?.r)], [P.lank, P.lft, NEU], [P.rank, P.rft, NEU], [P.lsh, P.lel, NEU], [P.lel, P.lwr, NEU], [P.rsh, P.rel, NEU], [P.rel, P.rwr, NEU]];
+  return [[P.lhip, P.rhip, c(z?.hip)], [P.lhip, P.lkn, c(z?.l)], [P.lkn, P.lank, c(z?.l)], [P.rhip, P.rkn, c(z?.r)], [P.rkn, P.rank, c(z?.r)], [P.lank, P.lft, c(z?.l)], [P.rank, P.rft, c(z?.r)]];
 }
 function visiveis(R, k) {
-  if (k !== 'lateral') return KEEP.map((_, j) => j).filter(j => j !== P.lhe && j !== P.rhe);
+  // só os pontos que entram no cálculo dos critérios
+  if (k !== 'lateral') return [P.lhip, P.rhip, P.lkn, P.rkn, P.lank, P.rank, P.lft, P.rft];
   const sd = R.lat?.side || 'l';
-  return [P.nose, ...['sh', 'el', 'wr', 'hip', 'kn', 'ank', 'ft'].map(n => P[sd + n])];
+  return ['sh', 'hip', 'kn', 'ank', 'ft'].map(n => P[sd + n]);
 }
 function fundo(ctx, W, H) {
   ctx.fillStyle = '#0b0d0c'; ctx.fillRect(0, 0, W, H);
@@ -997,7 +998,7 @@ function drawSkel(ctx, a, R, k, i, W, H, hi) {
   ctx.lineCap = 'round'; ctx.lineWidth = Math.max(3, W / 160);
   for (const [p1, p2, col] of (k === 'lateral' ? segsLateral : segsFrontal)(a, R, i)) { ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(X(p1), Y(p1)); ctx.lineTo(X(p2), Y(p2)); ctx.stroke(); }
   const rad = Math.max(4, W / 110);
-  for (const j of visiveis(R, k)) { ctx.fillStyle = hi === j ? '#ffd400' : '#fff'; ctx.beginPath(); ctx.arc(X(j), Y(j), hi === j ? rad * 1.8 : rad, 0, 7); ctx.fill(); }
+  for (const j of visiveis(R, k)) { ctx.beginPath(); ctx.arc(X(j), Y(j), hi === j ? rad * 1.6 : rad, 0, 7); if (hi === j) { ctx.strokeStyle = '#ffd400'; ctx.lineWidth = Math.max(2, W / 400); ctx.stroke(); } else { ctx.fillStyle = '#fff'; ctx.fill(); } }
 }
 function videoSrc(a, k) { return S.sess[a.id]?.[k]?.url || null; }
 
@@ -1060,10 +1061,31 @@ function setupFix(a, R) {
     let best = -1, bd = 1e9;
     for (const j of visiveis(R, k)) { const d = Math.hypot((f.p[j * 3] - x) * W, (f.p[j * 3 + 1] - y) * H); if (d < bd) { bd = d; best = j; } }
     if (bd > W / 12) return;
-    drag = { j: best, x0: f.p[best * 3], y0: f.p[best * 3 + 1] }; hi = best; ov.setPointerCapture(e.pointerId); draw();
+    drag = { j: best, x0: f.p[best * 3], y0: f.p[best * 3 + 1] }; hi = best; ov.setPointerCapture(e.pointerId); draw(); lupa(drag.x0, drag.y0);
   };
-  ov.onpointermove = e => { if (!drag) return; const [x, y] = pos(e), f = V.frames[i]; f.p[drag.j * 3] = x; f.p[drag.j * 3 + 1] = y; draw(); document.getElementById('fixmsg').textContent = `Movendo: ${PNAME[drag.j]}`; };
-  ov.onpointerup = async () => {
+  ov.onpointermove = e => { if (!drag) return; const [x, y] = pos(e), f = V.frames[i]; f.p[drag.j * 3] = clamp(x, 0, 1); f.p[drag.j * 3 + 1] = clamp(y, 0, 1); draw(); lupa(f.p[drag.j * 3], f.p[drag.j * 3 + 1]); document.getElementById('fixmsg').textContent = `Movendo: ${PNAME[drag.j]}`; };
+  // Lupa: mostra ampliada (3x) a região em volta do ponto, acima do dedo, com uma mira no centro
+  const lp = document.getElementById('lupa'), lctx = lp?.getContext('2d');
+  function lupa(x, y) {
+    if (!lp) return;
+    const b = ov.getBoundingClientRect(), C = 150, Z = 3, dpr = 2;
+    lp.width = lp.height = C * dpr; lp.style.display = 'block';
+    const half = C / Z / 2 * (W / b.width);          // meia janela da região, em pixels do vídeo
+    const cx = x * W, cy = y * H;
+    lctx.save(); lctx.beginPath(); lctx.arc(C, C, C - 2, 0, 7); lctx.clip();
+    lctx.fillStyle = '#0b0d0c'; lctx.fillRect(0, 0, C * dpr, C * dpr);
+    if (src && !S.soEsq && vid.videoWidth) { const fx = vid.videoWidth / W; lctx.drawImage(vid, (cx - half) * fx, (cy - half) * fx, 2 * half * fx, 2 * half * fx, 0, 0, C * dpr, C * dpr); }
+    lctx.drawImage(ov, cx - half, cy - half, 2 * half, 2 * half, 0, 0, C * dpr, C * dpr);
+    lctx.strokeStyle = '#ffd400'; lctx.lineWidth = 2;
+    lctx.beginPath(); lctx.moveTo(C, C - 26); lctx.lineTo(C, C - 8); lctx.moveTo(C, C + 8); lctx.lineTo(C, C + 26); lctx.moveTo(C - 26, C); lctx.lineTo(C - 8, C); lctx.moveTo(C + 8, C); lctx.lineTo(C + 26, C); lctx.stroke();
+    lctx.restore();
+    lctx.strokeStyle = '#fff'; lctx.lineWidth = 4; lctx.beginPath(); lctx.arc(C, C, C - 2, 0, 7); lctx.stroke();
+    const px = x * b.width, py = y * b.height;
+    lp.style.left = clamp(px - C / 2, 0, b.width - C) + 'px';
+    lp.style.top = (py - C - 40 >= 0 ? py - C - 40 : Math.min(py + 40, b.height - C)) + 'px';
+  }
+  ov.onpointerup = ov.onpointercancel = async () => {
+    if (lp) lp.style.display = 'none';
     if (!drag) return;
     const f = V.frames[i], dx = f.p[drag.j * 3] - drag.x0, dy = f.p[drag.j * 3 + 1] - drag.y0, span = 0.4;
     for (let q = 0; q < V.frames.length; q++) {

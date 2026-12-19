@@ -1,0 +1,7 @@
+name = "agachamento-sync"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+
+[[r2_buckets]]
+binding = "B"
+bucket_name = "agachamento-dados"

@@ -421,10 +421,13 @@ async function connect() {
   try { for (const a of await IDB.all()) S.analises[a.id] = a; }
   catch (e) { S.dbErro = 'Este navegador não deixou guardar dados: as análises somem ao recarregar a página.'; }
   S.cap.ready = true; render();
+  sincronizar();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') agendarSync(500); });
 }
-async function salvar(a, manter) {
+async function salvar(a, manter, semSync) {
   if (!manter) a.alterado = Date.now();
   S.analises[a.id] = a;
+  if (!semSync) agendarSync();
   try { await IDB.put(JSON.parse(JSON.stringify(a))); return true; }
   catch (e) { S.dbErro = 'Não foi possível guardar: ' + (e?.message || e); return false; }
 }
@@ -489,19 +492,126 @@ async function importar(files) {
   S.msg = [n ? (S.mode === 'prof' ? `${n} análise(s) importada(s).` : 'Relatório importado.') : '', ...msgs].filter(Boolean).join(' ');
   render();
 }
+// ---------- sincronização entre aparelhos do professor (Cloudflare Worker + R2) ----------
+const SYNC_URL = 'https://agachamento-sync.SUBDOMINIO.workers.dev';
+const SY = (() => { try { return JSON.parse(localStorage.getItem('agach-sync') || 'null'); } catch (e) { return null; } })() || {};
+SY.url ||= SYNC_URL;
+{ const q = new URLSearchParams(location.search).get('sync'); if (q && /^http:\/\/localhost:\d+$/.test(q)) SY.url = q; }   // só para testes locais
+S.sync = { st: SY.senha ? 'pronto' : 'off', msg: '' };
+const syncSalvar = () => { try { localStorage.setItem('agach-sync', JSON.stringify({ url: SY.url, senha: SY.senha })); } catch (e) {} };
+async function api(path, opts = {}) {
+  const r = await fetch(SY.url.replace(/\/$/, '') + path, { ...opts, headers: { Authorization: 'Bearer ' + SY.senha, ...(opts.headers || {}) } });
+  if (r.status === 401) throw Object.assign(new Error('senha de sincronização errada'), { code: 401 });
+  return r;
+}
+function syncStatus(st, msg) {
+  S.sync = { st, msg, t: st === 'ok' ? Date.now() : S.sync.t };
+  const el = document.getElementById('syncst'); if (el) el.innerHTML = syncTxt();
+  const w = document.getElementById('who'); if (w) w.textContent = (S.mode === 'aluno' ? 'Modo aluno' : 'Modo professor') + (S.mode === 'prof' && SY.senha ? ' · ' + ({ ok: 'sincronizado', sinc: 'sincronizando…', erro: 'sem sincronizar' }[st] || '') : '');
+}
+function syncTxt() {
+  const s = S.sync;
+  if (s.st === 'sinc') return `<b>Sincronizando…</b> ${esc(s.msg || '')}`;
+  if (s.st === 'erro') return `<b style="color:var(--r)">Não sincronizou:</b> ${esc(s.msg)}`;
+  if (s.st === 'ok') return `Sincronizado às ${new Date(s.t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. ${esc(s.msg || '')}`;
+  return 'Aguardando a primeira sincronização.';
+}
+let syncRodando = null, syncDe = 0, syncTimer = null;
+S.nuvemVideos = new Set();
+function agendarSync(ms = 4000) { if (!SY.senha || S.mode !== 'prof') return; clearTimeout(syncTimer); syncTimer = setTimeout(sincronizar, ms); }
+async function sincronizar() {
+  if (!SY.senha || S.mode !== 'prof' || !syncPronto()) return;
+  if (syncRodando) { syncDe++; return syncRodando; }
+  syncRodando = (async () => {
+    let baixadas = 0, enviadas = 0, erroVideo = '';
+    try {
+      syncStatus('sinc', 'Conferindo a nuvem…');
+      const L = await (await api('/lista')).json();
+      const remoto = Object.fromEntries(L.analises.map(x => [x.id, x]));
+      S.nuvemVideos = new Set(L.videos);
+      const locais = Object.values(S.analises).filter(a => (a.dono || 'prof') === 'prof');
+      for (const a of locais) {
+        const r = remoto[a.id];
+        if (r && r.alterado >= (a.alterado || 0)) continue;
+        const { dono, ...d } = a;
+        const resp = await api('/a/' + a.id, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Alterado': String(a.alterado || 1), 'X-Nome': encodeURIComponent(a.nome || '') }, body: JSON.stringify(d) });
+        if (resp.ok) enviadas++;
+      }
+      for (const r of L.analises) {
+        const a = S.analises[r.id];
+        if (a && (a.alterado || 0) >= r.alterado) continue;
+        syncStatus('sinc', `Baixando ${r.nome || 'análise'}…`);
+        const resp = await api('/a/' + r.id); if (!resp.ok) continue;
+        const novo = await resp.json(); novo.dono = 'prof';
+        await salvar(novo, true, true); baixadas++;
+        if (S.cur?.id === novo.id && S.view === 'analise') S.desatualizada = true;
+      }
+      const pend = [];
+      for (const a of locais) for (const k of ['lateral', 'frontal']) if (a.views?.[k] && !S.nuvemVideos.has(a.id + '/' + k)) pend.push([a, k]);
+      let n = 0;
+      for (const [a, k] of pend) {
+        n++;
+        const v = await IDB.getVideo(a.id + ':' + k).catch(() => null); if (!v) continue;
+        if (v.size > 95 * 1024 * 1024) { erroVideo = `vídeo ${k} de ${a.nome || 'aluno'} tem mais de 95 MB e ficou só neste aparelho`; continue; }
+        syncStatus('sinc', `Enviando vídeo ${n} de ${pend.length}…`);
+        const resp = await api(`/v/${a.id}/${k}`, { method: 'PUT', headers: { 'Content-Type': v.type || 'video/mp4' }, body: v });
+        if (resp.ok) S.nuvemVideos.add(a.id + '/' + k);
+      }
+      syncStatus('ok', [baixadas ? `${baixadas} análise(s) recebida(s).` : '', enviadas ? `${enviadas} enviada(s).` : '', erroVideo ? `Atenção: ${erroVideo}.` : ''].filter(Boolean).join(' '));
+      if (baixadas && S.view === 'home') render();
+    } catch (e) {
+      syncStatus('erro', e.code === 401 ? 'a senha não confere com a da nuvem. Desconecte e entre de novo.' : navigator.onLine === false ? 'sem internet; tenta de novo quando voltar.' : (e?.message || String(e)));
+    } finally {
+      syncRodando = null;
+      if (syncDe) { syncDe = 0; agendarSync(1000); }
+    }
+  })();
+  return syncRodando;
+}
+async function baixarVideos(a) {
+  if (!SY.senha) return;
+  for (const k of ['lateral', 'frontal']) {
+    if (!a.views?.[k] || S.sess[a.id]?.[k]) continue;
+    try {
+      const resp = await api(`/v/${a.id}/${k}`); if (!resp.ok) continue;
+      const b = await resp.blob();
+      await IDB.putVideo(a.id + ':' + k, b).catch(() => {});
+      S.sess[a.id] ??= {}; S.sess[a.id][k] = { url: URL.createObjectURL(b) };
+    } catch (e) {}
+  }
+}
+async function ativarSync(senha) {
+  SY.senha = senha;
+  try {
+    const r = await api('/iniciar', { method: 'POST' });
+    const o = await r.json();
+    if (!r.ok) throw new Error(o.erro || 'falhou');
+    syncSalvar();
+    S.msg = o.nova ? 'Sincronização ativada e senha criada. Use a mesma senha no notebook.' : 'Sincronização ativada neste aparelho.';
+    render(); sincronizar();
+  } catch (e) { SY.senha = null; S.msg = 'Não foi possível ativar: ' + (e.code === 401 ? 'senha diferente da que já foi criada.' : e.message); render(); }
+}
+const syncPronto = () => !SY.url.includes('SUBDOMINIO');
+function cardSync() {
+  if (!syncPronto()) return '';
+  if (!SY.senha) return `<section class="card"><h3>Sincronizar celular e notebook</h3><p class="small">Ative com uma senha (mínimo 8 caracteres). Use a mesma senha em todos os seus aparelhos: as análises e os vídeos passam a aparecer em todos eles. A primeira vez que você ativar, a senha é criada.</p>
+  <div class="row"><input id="sync-senha" type="password" autocomplete="new-password" placeholder="Senha de sincronização" style="max-width:280px"><button class="pri" data-act="sync-on">Ativar</button></div></section>`;
+  return `<section class="card small"><div class="row" style="justify-content:space-between"><span id="syncst">${syncTxt()}</span><div class="row"><button data-act="sync-agora">Sincronizar agora</button><button data-act="sync-off">Desligar neste aparelho</button></div></div></section>`;
+}
+
 const extDe = f => (f.name.match(/\.\w+$/)?.[0] || (f.type.includes('quicktime') ? '.mov' : '.mp4')).toLowerCase();
 
 // ---------- telas ----------
 function render() {
   const who = document.getElementById('who');
-  who.textContent = S.mode === 'aluno' ? 'Modo aluno' : 'Modo professor';
+  who.textContent = (S.mode === 'aluno' ? 'Modo aluno' : 'Modo professor') + (S.mode === 'prof' && SY.senha ? ' · ' + ({ ok: 'sincronizado', sinc: 'sincronizando…', erro: 'sem sincronizar' }[S.sync.st] || '') : '');
   const v = S.view;
   app.innerHTML = v === 'nova' ? telaNova() : v === 'enviar' ? telaEnviar() : v === 'analise' ? telaAnalise() : S.mode === 'aluno' ? telaAluno() : telaProf();
   after();
 }
 
 function aviso() {
-  return (S.dbErro ? `<p class="note small">${esc(S.dbErro)}</p>` : '') + (S.msg ? `<p class="note small">${esc(S.msg)}</p>` : '');
+  return (S.desatualizada && S.view === 'analise' ? '<p class="note small">Esta análise foi alterada em outro aparelho. Toque em Sair e abra de novo para ver a versão mais nova.</p>' : '') + (S.dbErro ? `<p class="note small">${esc(S.dbErro)}</p>` : '') + (S.msg ? `<p class="note small">${esc(S.msg)}</p>` : '');
 }
 function trocaModo() {
   return `<button data-act="modo">${S.mode === 'aluno' ? 'Usar como professor' : 'Usar como aluno'}</button>`;
@@ -514,6 +624,7 @@ function telaProf() {
   return `<section class="card"><div class="row" style="justify-content:space-between"><div><h1>Análises</h1><p class="muted">Agachamento livre · duas vistas por análise</p></div><div class="row"><button class="pri" data-act="nova">Nova análise</button><label class="btn" style="margin:0">Importar arquivo<input type="file" id="imp" accept=".json,application/json,video/*" multiple hidden></label>${L.length ? '<button data-act="copiar">Levar tudo para outro aparelho</button>' : ''}${trocaModo()}</div></div>${aviso()}
   ${rev.length ? `<p class="note"><b>${rev.length} análise${rev.length > 1 ? 's' : ''} para revisar.</b> Confira a detecção, responda às pendências e aprove o relatório do aluno.</p>` : ''}
   ${L.length ? `<ul class="list">${L.map(row).join('')}</ul>` : '<p>Nenhuma análise ainda. Toque em <b>Nova análise</b> e grave as vistas lateral e frontal.</p>'}</section>
+  ${cardSync()}
   <section class="card small muted"><h3>Como testar</h3><ol class="steps"><li>Nova análise: preencha nome, altura e objetivo.</li><li>Grave a vista lateral e depois a frontal, seguindo o guia de cada uma.</li><li>Antes de ver a nota do app, anote a sua nota para cada repetição.</li><li>Compare, corrija pontos se precisar e responda às pendências.</li><li>Para testar o modo aluno, abra esta mesma página no celular dela e toque em <b>Usar como aluno</b>.</li></ol>
   <h3>Celular e notebook</h3><p>Os dados ficam no aparelho onde foram gravados. Para continuar no notebook: toque em <b>Levar para outro aparelho</b>, envie os arquivos para você mesmo (WhatsApp Web, Google Drive ou e-mail) e, no notebook, use <b>Importar arquivo</b> selecionando o .json e os vídeos juntos. Para voltar ao celular, faça o mesmo no sentido contrário: a versão mais recente prevalece.</p></section>`;
 }
@@ -989,7 +1100,9 @@ app.addEventListener('click', async e => {
     S.view = 'nova'; render();
   } else if (act === 'home') { S.view = 'home'; S.draft = null; S.cur = null; render(); }
   else if (act === 'modo') { S.mode = S.mode === 'aluno' ? 'prof' : 'aluno'; S.msg = null; try { localStorage.setItem('agach-modo', S.mode); } catch (e) {} S.view = 'home'; render(); }
-  else if (act === 'abrir') { const doc = S.analises[b.dataset.id]; if (!doc) return; S.cur = carregar(doc); await videosDe(S.cur); S.msg = null; S.view = 'analise'; S.etapa = null; S.fix = false; S.faltou = null; S.relQual = 'prof'; S.rep = 0; S.vista = null; render(); }
+  else if (act === 'abrir') { const doc = S.analises[b.dataset.id]; if (!doc) return; S.cur = carregar(doc); await videosDe(S.cur); S.desatualizada = false;
+    if (SY.senha && ['lateral', 'frontal'].some(k => S.cur.views?.[k] && !S.sess[S.cur.id]?.[k])) { b.textContent = 'Baixando vídeos…'; b.disabled = true; await baixarVideos(S.cur); }
+    S.msg = null; S.view = 'analise'; S.etapa = null; S.fix = false; S.faltou = null; S.relQual = 'prof'; S.rep = 0; S.vista = null; render(); }
   else if (act === 'reenviar') { S.cur = carregar(S.analises[b.dataset.id]); await videosDe(S.cur); S.view = 'enviar'; render(); }
   else if (act === 'enviar') {
     const a = S.cur, files = [pacote(a, 'envio')];
@@ -1012,6 +1125,9 @@ app.addEventListener('click', async e => {
     a.etapas ??= {}; a.etapas[k] = true; S.faltou = null; S.fix = false;
     await salvar(a); S.etapa = Math.min(S.etapa + 1, ETAPAS.length - 1); render(); scrollTo(0, 0);
   }
+  else if (act === 'sync-on') { const v = document.getElementById('sync-senha')?.value || ''; if (v.length < 8) { S.msg = 'A senha precisa ter ao menos 8 caracteres.'; render(); return; } b.disabled = true; await ativarSync(v); }
+  else if (act === 'sync-agora') { sincronizar(); }
+  else if (act === 'sync-off') { SY.senha = null; syncSalvar(); S.sync = { st: 'off' }; S.msg = 'Sincronização desligada neste aparelho. Os dados continuam aqui e na nuvem.'; render(); }
   else if (act === 'copiar') {
     const list = b.dataset.id ? [S.analises[b.dataset.id]] : lista();
     const r = await compartilhar(await arquivosCopia(list), 'Análises de agachamento');

@@ -946,7 +946,7 @@ function relAluno(a, R) {
   ${blocoVel(R, true)}
   ${fortes.length ? `<div class="blk"><h3>O que você já faz bem</h3><ul class="ok">${fortes.map(id => `<li>${esc(FORTE[id])}</li>`).join('')}</ul></div>` : ''}
   <div class="blk"><h3>O que vamos melhorar</h3>${melhorar.length ? melhorar.map(id => `<div class="melhor"><p><b>${esc(SIMPLES[id])}</b></p><p class="small"><b>Por que importa:</b> ${esc(PORQUE[id])}</p><p class="small"><b>Dica:</b> ${esc(DICA[id])}</p><p class="small muted">Músculos envolvidos: ${esc(MUSC_SIMPLES[id])}</p></div>`).join('') : '<p>Nada a corrigir agora: sua execução ficou dentro do ideal em todos os pontos avaliados.</p>'}</div>
-  ${amp ? `<div class="blk"><h3>Profundidade</h3>${svgAmp(amp.max, amp.sc, obj)}<p class="small">Você desceu até <b>${amp.max}°</b> de dobra do joelho, e até <b>${amp.sc}°</b> mantendo a postura.${obj?.min ? (amp.sc >= obj.min ? ' Isso já está na faixa ideal para o seu objetivo.' : ` Para o seu objetivo, o ideal é a partir de ${obj.min}° sem compensar.`) : ''}</p></div>` : ''}
+  ${amp ? `<div class="blk"><h3>Profundidade</h3>${svgAmp(amp.max, amp.sc, obj)}<p class="small">Você desceu até <b>${amp.max}°</b> de flexão do joelho, e até <b>${amp.sc}°</b> mantendo a postura.${obj?.min ? (amp.sc >= obj.min ? ' Isso já está na faixa ideal para o seu objetivo.' : ` Para o seu objetivo, o ideal é a partir de ${obj.min}° sem compensar.`) : ''}</p></div>` : ''}
   ${lr ? `<div class="blk"><h3>Lado esquerdo e direito</h3><p class="small muted" style="margin-bottom:4px">Quanto o joelho vai para dentro (menor é melhor)</p>${barra('Esquerdo', lr.L, 6, lr.L + ' cm', HEX[zi(lr.L <= 1.5 ? 95 : lr.L <= 3.5 ? 70 : 30)])}${barra('Direito', lr.R, 6, lr.R + ' cm', HEX[zi(lr.R <= 1.5 ? 95 : lr.R <= 3.5 ? 70 : 30)])}<p class="small">${Math.abs(lr.L - lr.R) >= 1.5 ? `O joelho ${lr.L > lr.R ? 'esquerdo' : 'direito'} entra mais que o outro.` : 'Os dois lados estão parecidos.'}</p></div>` : ''}
   ${evo.length >= 2 ? `<div class="blk"><h3>Sua evolução</h3>${svgEvol(evo)}</div>` : ''}
   <div class="blk msg"><h3>Recado do professor</h3><p>${p.msg ? esc(p.msg) : 'Vamos conversar sobre os ajustes no próximo treino.'}</p><p class="small"><b>Próxima avaliação:</b> em ${esc(p.reav)} semanas (por volta de ${reavData(a)}).</p></div></article>`;
@@ -1166,15 +1166,32 @@ function compPontos(a, R, k) {
     return { ri, cor: CCOR[n], pt, rep: rr[ri] };
   }).filter(Boolean);
 }
+// Medidas no ponto mais baixo, com a faixa de referência de cada uma (z: 0 verde, 1 amarelo, 2 vermelho, null sem faixa)
 function compMedidas(a, R, k, c) {
-  const sd = R.lat?.side || 'l', s = R[k === 'lateral' ? 'lat' : 'fro']?.scale || 0;
+  const sd = R.lat?.side || 'l', s = R[k === 'lateral' ? 'lat' : 'fro']?.scale || 0, obj = a.objetivo;
+  const nota = { nome: 'Nota da repetição', txt: c.rep.nota ?? '–', z: c.rep.nota == null ? null : zi(c.rep.nota), ref: 'verde 90–100 · amarelo 60–89 · vermelho 0–59' };
   if (k === 'lateral') {
     const g = n => c.pt(P[sd + n]), sh = g('sh'), hp = g('hip'), kn = g('kn'), an = g('ank');
-    return [['Dobra do joelho', r0(180 - angAt(hp, kn, an)) + '°'], ['Dobra do quadril', r0(180 - angAt(sh, hp, kn)) + '°'], ['Inclinação do tronco', r0(incl(hp, sh)) + '°'], ['Inclinação da tíbia', r0(incl(an, kn)) + '°'], ['Quadril em relação ao joelho', (() => { const d = r1((hp[1] - kn[1]) * s); return d >= 0 ? d + ' cm abaixo' : -d + ' cm acima'; })()], ['Nota da repetição', c.rep.nota ?? '–']];
+    const fj = r0(180 - angAt(hp, kn, an)), fq = r0(180 - angAt(sh, hp, kn)), tr = r0(incl(hp, sh)), tb = r0(incl(an, kn));
+    const al = R.lat?.allow || 0, dif = Math.abs(tr - tb), d = r1((hp[1] - kn[1]) * s);
+    const min = OBJ[obj]?.min;
+    return [
+      { nome: 'Flexão do joelho', txt: fj + '°', z: min ? zone(Math.max(0, min - fj), 0, 10) : null, ref: min ? `objetivo ${OBJ[obj].nome.toLowerCase()}: ideal ≥ ${min}° · aceitável ${min - 10}–${min - 1}°` : obj === 'forca' ? 'força: a referência é o quadril na linha do joelho (abaixo)' : obj === 'dor' ? 'dor ou adaptação: até onde não há dor (avaliação do professor)' : 'escolha o objetivo para ver a faixa' },
+      { nome: 'Flexão do quadril', txt: fq + '°', z: null, ref: 'sem valor ideal: acompanha a profundidade e a inclinação do tronco' },
+      { nome: 'Inclinação do tronco', txt: tr + '°', z: null, ref: 'sem valor ideal isolado: depende das proporções e da posição da barra; compare com a tíbia' },
+      { nome: 'Inclinação da tíbia', txt: tb + '°', z: null, ref: 'sem valor ideal isolado: joelho passar da ponta do pé é aceitável; compare com o tronco' },
+      { nome: 'Diferença tronco × tíbia', txt: dif + '°', z: zone(dif, 10 + al, 20 + al), ref: `ideal ≤ ${r0(10 + al)}° (tronco paralelo à tíbia) · aceitável ≤ ${r0(20 + al)}°${al > 0.5 ? ` (inclui +${r0(al)}° pelas proporções)` : ''}` },
+      { nome: 'Quadril em relação ao joelho', txt: d >= 0 ? d + ' cm abaixo' : -d + ' cm acima', z: obj === 'forca' ? zone(Math.max(0, -d), 0, 5) : null, ref: obj === 'forca' ? 'força: ideal na linha ou abaixo do joelho (paralelo) · aceitável até 5 cm acima' : 'paralelo = quadril na linha do joelho; vale como faixa só no objetivo força' },
+      nota];
   }
   const L = c.rep.src.L, Rr = c.rep.src.R, g = j => c.pt(j);
-  const jk = Math.abs(g(P.lkn)[0] - g(P.rkn)[0]), jt = Math.abs(g(P.lank)[0] - g(P.rank)[0]);
-  return [['Joelho E para dentro', L + ' cm'], ['Joelho D para dentro', Rr + ' cm'], ['Desvio do quadril', (c.rep.C[7]?.val ?? '–') + ' cm'], ['Abertura joelhos / tornozelos', jt ? r1(jk / jt) + 'x' : '–'], ['Nota da repetição', c.rep.nota ?? '–']];
+  const jk = Math.abs(g(P.lkn)[0] - g(P.rkn)[0]), jt = Math.abs(g(P.lank)[0] - g(P.rank)[0]), ab = jt ? r1(jk / jt) : null, dq = c.rep.C[7]?.val;
+  return [
+    { nome: 'Joelho E para dentro da ponta do pé', txt: L + ' cm', z: zone(L, 1.5, 3.5), ref: 'ideal ≤ 1,5 cm · aceitável ≤ 3,5 cm' },
+    { nome: 'Joelho D para dentro da ponta do pé', txt: Rr + ' cm', z: zone(Rr, 1.5, 3.5), ref: 'ideal ≤ 1,5 cm · aceitável ≤ 3,5 cm' },
+    { nome: 'Desvio lateral do quadril', txt: (dq ?? '–') + ' cm', z: dq == null ? null : zone(dq, 2, 4), ref: 'ideal ≤ 2 cm · aceitável ≤ 4 cm' },
+    { nome: 'Abertura joelhos ÷ tornozelos', txt: ab != null ? fmt(ab) + 'x' : '–', z: ab == null ? null : ab >= 1 ? 0 : ab >= 0.9 ? 1 : 2, ref: 'ideal ≥ 1,0 (joelhos pelo menos tão abertos quanto os tornozelos) · aceitável 0,9–1,0' },
+    nota];
 }
 function compHtml(a, R, k) {
   const rr = rv(R, k); if (rr.length < 2) return `<p class="note">É preciso ao menos 2 repetições na vista ${k} para comparar.</p>`;
@@ -1183,8 +1200,17 @@ function compHtml(a, R, k) {
   return `<p class="small" style="margin-top:10px">Escolha até 3 repetições. Cada uma aparece no seu ponto mais baixo, com uma cor, sobreposta e alinhada pelo ${k === 'lateral' ? 'tornozelo' : 'meio dos pés'}.</p>
   <div class="reps">${rr.map(r => { const n = sel.indexOf(r.i); return `<button data-act="compsel" data-rep="${r.i}" aria-pressed="${n >= 0}" style="${n >= 0 ? `border:3px solid ${CCOR[n] === '#ffffff' ? '#151a16' : CCOR[n]}` : ''}">Rep ${r.i + 1} <span class="pill ${zc(r.nota)}">${r.nota ?? '–'}</span></button>`; }).join('')}</div>
   <div class="stage" id="stage"><div class="frame"><canvas id="compcv"></canvas></div></div>
-  <div class="scroll"><table class="notas"><thead><tr><th>Medida no ponto mais baixo</th>${cs.map(c => `<th><span class="dot" style="background:${c.cor}"></span>Rep ${c.ri + 1}</th>`).join('')}</tr></thead><tbody>
-  ${(med[0] || []).map((m, j) => `<tr><td>${m[0]}</td>${med.map(x => `<td><b>${x[j][1]}</b></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+  <div class="scroll"><table class="notas comp"><thead><tr><th>Medida no ponto mais baixo</th>${cs.map(c => `<th><span class="dot" style="background:${c.cor}"></span>Rep ${c.ri + 1}</th>`).join('')}<th>Referência</th></tr></thead><tbody>
+  ${(med[0] || []).map((m, j) => `<tr><td>${m.nome}</td>${med.map(x => `<td>${x[j].z != null ? `<span class="pill z${x[j].z}">${x[j].txt}</span>` : `<b>${x[j].txt}</b>`}</td>`).join('')}<td class="small muted">${esc(m.ref)}</td></tr>`).join('')}</tbody></table></div>
+  <details class="legenda-ref"><summary>De onde vêm as referências</summary><ul class="small">
+  ${k === 'lateral' ? `<li><b>Flexão do joelho:</b> a amplitude ideal depende do objetivo. Agachamento profundo (cerca de 140°) desenvolve mais glúteo máximo e adutores que o parcial (cerca de 90°), com ganho parecido de quadríceps (Kubo e colegas, 2019; Bloomquist e colegas, 2013).</li>
+  <li><b>Tronco × tíbia:</b> tronco aproximadamente paralelo à tíbia é um dos critérios técnicos de avaliação do agachamento (Myer e colegas, 2014). Os limites de 10° e 20° são do app, com tolerância extra para quem tem fêmur longo.</li>
+  <li><b>Tíbia e joelho à frente:</b> impedir o joelho de passar da ponta do pé aumenta a inclinação do tronco e a carga no quadril e na lombar (Fry e colegas, 2003). Por isso a tíbia não tem limite próprio.</li>
+  <li><b>Quadril em relação ao joelho:</b> o "paralelo" das regras de powerlifting é o quadril na altura do topo do joelho. O app compara o centro do quadril com o centro do joelho, o que é uma aproximação.</li>
+  <li><b>Flexão do quadril:</b> não há valor ideal publicado. Ela acompanha a profundidade e a inclinação do tronco.</li>`
+  : `<li><b>Joelho para dentro (valgo) e desvio do quadril:</b> fazem parte dos critérios de avaliação do agachamento (Myer e colegas, 2014). Os limites em centímetros são do app e estão em calibração.</li>
+  <li><b>Abertura joelhos ÷ tornozelos:</b> referência do app. Abaixo de 1,0, os joelhos ficam mais fechados que os tornozelos no fundo.</li>`}
+  <li>Verde, amarelo e vermelho só aparecem nas medidas que têm faixa de referência.</li></ul></details>
   <p class="small muted">As medidas são calculadas no quadro mostrado, com os pontos como estão (inclusive os corrigidos por você).</p>`;
 }
 function setupComp(a, R) {

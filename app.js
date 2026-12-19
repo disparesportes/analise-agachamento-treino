@@ -493,7 +493,7 @@ async function importar(files) {
   render();
 }
 // ---------- sincronização entre aparelhos do professor (Cloudflare Worker + R2) ----------
-const SYNC_URL = 'https://agachamento-sync.SUBDOMINIO.workers.dev';
+const SYNC_URL = 'https://agachamento-sync.analise-agachamento.workers.dev';
 const SY = (() => { try { return JSON.parse(localStorage.getItem('agach-sync') || 'null'); } catch (e) { return null; } })() || {};
 SY.url ||= SYNC_URL;
 { const q = new URLSearchParams(location.search).get('sync'); if (q && /^http:\/\/localhost:\d+$/.test(q)) SY.url = q; }   // só para testes locais

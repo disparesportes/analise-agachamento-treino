@@ -259,7 +259,7 @@ function zscore(val, g, y) {
   if (val <= y) return 89 - 29 * ((val - g) / (y - g));
   return Math.max(0, 59 - 59 * ((val - y) / Math.max(y, 1)));
 }
-const crit = (id, val, g, y, extra = {}) => ({ id, val: r1(val), zone: zone(val, g, y), score: r0(zscore(val, g, y)), g, y, ...extra });
+const crit = (id, val, g, y, extra = {}) => (val = Number.isFinite(val) ? Math.max(0, val) : 0, { id, val: r1(val), zone: zone(val, g, y), score: r0(zscore(val, g, y)), g, y, ...extra });
 
 // ---------- checklist ----------
 function checklist(view, expected) {
@@ -304,7 +304,7 @@ function analyzeLateral(view, a) {
   const st = standingIdx(reps, n);
   const stand = sel => med(st.map(sel));
   const hPx = stand(i => T[K.ank].y[i] - T[P.nose].y[i]) / ALT || hgtPx;
-  const s = (Number(a.altura) || 165) / hPx;   // cm por pixel
+  const s = (Number(a.altura) || 165) / (Math.abs(hPx) || 1);   // cm por pixel
   const knee = [], hip = [], trunk = [], tibia = [], heel = [], barDx = [];
   for (let i = 0; i < n; i++) {
     const sh = pt(T, K.sh, i), hp = pt(T, K.hip, i), kn = pt(T, K.kn, i), an = pt(T, K.ank, i), ft = pt(T, K.ft, i);
@@ -355,7 +355,7 @@ function analyzeFrontal(view, a) {
   const reps = findReps(hipY, hgtPx);
   const st = standingIdx(reps, n);
   const hPx = med(st.map(i => ((T[P.lank].y[i] + T[P.rank].y[i]) / 2 - T[P.nose].y[i]))) / ALT || hgtPx;
-  const s = (Number(a.altura) || 165) / hPx;
+  const s = (Number(a.altura) || 165) / (Math.abs(hPx) || 1);
   const valg = (i, sd) => { const m = midHipX(i); return Math.max(0, (Math.abs(T[P[sd + 'ft']].x[i] - m) - Math.abs(T[P[sd + 'kn']].x[i] - m)) * s); };
   const shift = i => midHipX(i) - (T[P.lank].x[i] + T[P.rank].x[i]) / 2;
   const sh0 = med(st.map(shift)), hipStand = med(st.map(i => hipY[i]));
@@ -762,7 +762,7 @@ function etapaPontos(a, R) {
   <p class="small muted">Assista à série. Se um ponto sair da articulação, toque em <b>Corrigir pontos</b> e arraste-o no quadro mais baixo da repetição.</p>
   <div class="row" style="justify-content:space-between">${vistaTabs(a, k)}
   <div class="row"><label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="soesq" style="width:auto;min-height:0" ${S.soEsq ? 'checked' : ''}> Só esqueleto (com grade)</label><button data-act="fix" aria-pressed="${!!S.fix}">${S.fix ? 'Voltar a assistir' : 'Corrigir pontos'}</button></div></div>
-  <div class="stage" id="stage" style="margin-top:10px"><video id="vid" playsinline muted></video><canvas class="ov" id="ov"></canvas></div>
+  <div class="stage" id="stage" style="margin-top:10px"><div class="frame"><video id="vid" playsinline muted></video><canvas class="ov" id="ov"></canvas></div></div>
   ${S.fix ? `<p class="small" style="margin-top:10px">Quadro mais baixo da repetição ${Math.min(S.rep, Math.max(0, rv(R, k).length - 1)) + 1} da vista ${k}. A correção vale para 0,4 s antes e depois, e a nota é recalculada.</p><p class="small muted" id="fixmsg">${a.correcoes ? `${a.correcoes} correção(ões) feitas nesta análise.` : 'Nenhuma correção feita.'}</p>`
     : `<div class="row" style="margin-top:10px"><button id="playbtn">Reproduzir</button><button data-act="lento">Velocidade ${S.lento ? '0,5x' : '1x'}</button><input type="range" id="seek" min="0" max="1000" value="0" style="flex:1" aria-label="Posição no vídeo"></div>`}
   ${repButtons(R, k)}<p class="small muted">Cada vista é uma gravação separada, com as suas próprias repetições e a sua própria nota. Verde: dentro do ideal. Amarelo: aceitável. Vermelho: fora do padrão. Na vista lateral aparecem só os pontos do lado voltado para a câmera.</p>
@@ -1009,7 +1009,7 @@ function setupPlayer(a, R) {
   const ctx = ov.getContext('2d');
   let clock = 0, playing = false, last = 0;
   const useVid = !!src;
-  if (useVid) { vid.src = src; vid.style.visibility = S.soEsq ? 'hidden' : 'visible'; } else { vid.style.display = 'none'; ov.style.position = 'static'; ov.style.width = '100%'; }
+  if (useVid) { vid.src = src; vid.style.visibility = S.soEsq ? 'hidden' : 'visible'; } else { vid.style.display = 'none'; ov.style.position = 'static'; }
   if (useVid) vid.onerror = () => { vid.style.display = 'none'; ov.style.position = 'static'; };
   const dur = V.dur;
   const tNow = () => useVid && vid.readyState >= 1 ? vid.currentTime : clock;
@@ -1049,7 +1049,7 @@ function setupFix(a, R) {
   let drag = null, hi = null;
   const draw = () => { ctx.clearRect(0, 0, W, H); if (!src || S.soEsq) fundo(ctx, W, H); drawSkel(ctx, a, R, k, i, W, H, hi); };
   if (src) { vid.src = src; vid.onloadeddata = () => { vid.currentTime = V.frames[i].t; }; vid.onseeked = draw; vid.onerror = () => { vid.style.display = 'none'; ov.style.position = 'static'; draw(); }; }
-  else { vid.style.display = 'none'; ov.style.position = 'static'; ov.style.width = '100%'; }
+  else { vid.style.display = 'none'; ov.style.position = 'static'; }
   if (src) vid.style.visibility = S.soEsq ? 'hidden' : 'visible';
   draw();
   const so = document.getElementById('soesq');

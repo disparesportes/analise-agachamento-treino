@@ -761,11 +761,11 @@ function etapaPontos(a, R) {
   return `<section class="card"><h2>1. Confira se os pontos estão nas articulações</h2>
   <p class="small muted">Assista à série. Se um ponto sair da articulação, toque em <b>Corrigir pontos</b> e arraste-o no quadro mais baixo da repetição.</p>
   <div class="row" style="justify-content:space-between">${vistaTabs(a, k)}
-  <div class="row"><label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="soesq" style="width:auto;min-height:0" ${S.soEsq ? 'checked' : ''}> Só esqueleto (com grade)</label><button data-act="fix" aria-pressed="${!!S.fix}">${S.fix ? 'Voltar a assistir' : 'Corrigir pontos'}</button></div></div>
-  <div class="stage" id="stage" style="margin-top:10px"><div class="frame"><video id="vid" playsinline muted></video><canvas class="ov" id="ov"></canvas>${S.fix ? '<canvas id="lupa" class="lupa" aria-hidden="true"></canvas>' : ''}</div></div>
-  ${S.fix ? `<p class="small" style="margin-top:10px">Quadro mais baixo da repetição ${Math.min(S.rep, Math.max(0, rv(R, k).length - 1)) + 1} da vista ${k}. Ao arrastar, uma lupa mostra a região ampliada com uma mira: solte quando a mira estiver sobre a articulação. A correção vale para 0,4 s antes e depois, e a nota é recalculada.</p><p class="small muted" id="fixmsg">${a.correcoes ? `${a.correcoes} correção(ões) feitas nesta análise.` : 'Nenhuma correção feita.'}</p>`
+  <div class="row"><label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="soesq" style="width:auto;min-height:0" ${S.soEsq ? 'checked' : ''}> Só esqueleto (com grade)</label><button data-act="zoom" aria-pressed="${!!S.zoom}">${S.zoom ? 'Tirar zoom' : 'Zoom no corpo'}</button><button data-act="comp" aria-pressed="${!!S.comp}">${S.comp ? 'Voltar a assistir' : 'Comparar repetições'}</button><button data-act="fix" aria-pressed="${!!S.fix}">${S.fix ? 'Voltar a assistir' : 'Corrigir pontos'}</button></div></div>
+  ${S.comp ? compHtml(a, R, k) : `<div class="stage" id="stage" style="margin-top:10px"><div class="frame"><video id="vid" playsinline muted></video><canvas class="ov" id="ov"></canvas>${S.fix ? '<canvas id="lupa" class="lupa" aria-hidden="true"></canvas>' : ''}</div></div>`}
+  ${S.comp ? '' : S.fix ? `<p class="small" style="margin-top:10px">Quadro mais baixo da repetição ${Math.min(S.rep, Math.max(0, rv(R, k).length - 1)) + 1} da vista ${k}. Ao arrastar, uma lupa mostra a região ampliada com uma mira: solte quando a mira estiver sobre a articulação. A correção vale para 0,4 s antes e depois, e a nota é recalculada.</p><p class="small muted" id="fixmsg">${a.correcoes ? `${a.correcoes} correção(ões) feitas nesta análise.` : 'Nenhuma correção feita.'}</p>`
     : `<div class="row" style="margin-top:10px"><button id="playbtn">Reproduzir</button><button data-act="lento">Velocidade ${S.lento ? '0,5x' : '1x'}</button><input type="range" id="seek" min="0" max="1000" value="0" style="flex:1" aria-label="Posição no vídeo"></div>`}
-  ${repButtons(R, k)}<p class="small muted">Cada vista é uma gravação separada, com as suas próprias repetições e a sua própria nota. Verde: dentro do ideal. Amarelo: aceitável. Vermelho: fora do padrão. Na vista lateral aparecem só os pontos do lado voltado para a câmera.</p>
+  ${S.comp ? '' : repButtons(R, k)}<p class="small muted">Cada vista é uma gravação separada, com as suas próprias repetições e a sua própria nota. Verde: dentro do ideal. Amarelo: aceitável. Vermelho: fora do padrão. Na vista lateral aparecem só os pontos do lado voltado para a câmera.</p>
   ${chk.length ? `<h3>Qualidade da gravação (vista ${k})</h3><div class="row">${chk.map(i => `<span class="pill ${i.st === 'ok' ? 'z0' : i.st === 'aviso' ? 'z1' : 'z2'}">${esc(i.nome)}</span>`).join('')}</div>` : ''}</section>`;
 }
 
@@ -983,22 +983,58 @@ function visiveis(R, k) {
   const sd = R.lat?.side || 'l';
   return ['sh', 'hip', 'kn', 'ank', 'ft'].map(n => P[sd + n]);
 }
-function fundo(ctx, W, H) {
-  ctx.fillStyle = '#0b0d0c'; ctx.fillRect(0, 0, W, H);
-  const q = W / 16;
-  ctx.lineWidth = 1;
-  for (let n = 0, x = 0; x <= W; n++, x = n * q) { ctx.strokeStyle = n % 4 ? 'rgba(255,255,255,.06)' : 'rgba(255,255,255,.13)'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-  for (let n = 0, y = H; y >= 0; n++, y = H - n * q) { ctx.strokeStyle = n % 4 ? 'rgba(255,255,255,.06)' : 'rgba(255,255,255,.13)'; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+// Grade de fundo. Com zoom (Z), a grade acompanha o corpo e ganha linhas intermediárias.
+function fundo(ctx, W, H, Z = Z1) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#0b0d0c'; ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(Z.s, 0, 0, Z.s, -Z.ox * Z.s, -Z.oy * Z.s);
+  const q = W / 16, x0 = Z.ox, x1 = Z.ox + W / Z.s, y0 = Z.oy, y1 = Z.oy + H / Z.s, fino = Z.s >= 1.8;
+  ctx.lineWidth = 1 / Z.s;
+  const linha = (n, sub) => sub ? 'rgba(255,255,255,.07)' : n % 4 ? 'rgba(255,255,255,.13)' : 'rgba(255,255,255,.26)';
+  const passo = fino ? q / 2 : q;
+  for (let n = Math.floor(x0 / passo); n * passo <= x1; n++) { const sub = fino && n % 2 !== 0; ctx.strokeStyle = linha(fino ? n / 2 : n, sub); ctx.beginPath(); ctx.moveTo(n * passo, y0); ctx.lineTo(n * passo, y1); ctx.stroke(); }
+  for (let n = Math.floor((H - y1) / passo); H - n * passo >= y0; n++) { const sub = fino && n % 2 !== 0; const y = H - n * passo; ctx.strokeStyle = linha(fino ? n / 2 : n, sub); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); }
+}
+const Z1 = { s: 1, ox: 0, oy: 0 };
+// Zoom: enquadra a área por onde os pontos passam na série inteira (fixa, para a imagem não "dançar")
+const zcache = new WeakMap();
+function zoomDe(a, R, k, W, H) {
+  if (!S.zoom) return Z1;
+  const V = a.views[k], key = V.frames;
+  if (zcache.has(key)) return zcache.get(key);
+  const xs = [], ys = [], js = visiveis(R, k);
+  for (const f of V.frames) if (f.p) for (const j of js) { xs.push(f.p[j * 3] * W); ys.push(f.p[j * 3 + 1] * H); }
+  if (!xs.length) return Z1;
+  xs.sort((p, q) => p - q); ys.sort((p, q) => p - q);
+  const pc = (v, t) => v[Math.floor((v.length - 1) * t)];
+  const Z = enquadrar(clamp(pc(xs, 0.01), 0, W), clamp(pc(xs, 0.99), 0, W), clamp(pc(ys, 0.01), 0, H), clamp(pc(ys, 0.99), 0, H), W, H);
+  Z.ox = clamp(Z.ox, 0, W - W / Z.s); Z.oy = clamp(Z.oy, 0, H - H / Z.s);   // nunca mostra área fora do vídeo
+  zcache.set(key, Z); return Z;
+}
+function enquadrar(x0, x1, y0, y1, W, H, folga = 0.18) {
+  const bw = Math.max(x1 - x0, W * 0.05), bh = Math.max(y1 - y0, H * 0.05);
+  const s = clamp(Math.min(W / (bw * (1 + 2 * folga)), H / (bh * (1 + 2 * folga))), 1, 4);
+  return { s, ox: (x0 + x1) / 2 - W / (2 * s), oy: (y0 + y1) / 2 - H / (2 * s) };
+}
+// Pinta um quadro: fundo (grade ou vídeo ampliado) e esqueleto, com o zoom aplicado
+function pintar(ctx, a, R, k, i, W, H, hi, vid) {
+  const Z = zoomDe(a, R, k, W, H);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
+  if (!vid || S.soEsq) fundo(ctx, W, H, Z);
+  else if (Z !== Z1 && vid.readyState >= 2) { ctx.setTransform(Z.s, 0, 0, Z.s, -Z.ox * Z.s, -Z.oy * Z.s); ctx.drawImage(vid, 0, 0, W, H); }
+  ctx.setTransform(Z.s, 0, 0, Z.s, -Z.ox * Z.s, -Z.oy * Z.s);
+  drawSkel(ctx, a, R, k, i, W, H, hi, Z.s);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return Z;
 }
 // quadro mais próximo com pose detectada (até 0,4 s), para o esqueleto não piscar
 function perto(V, i, max = 6) { for (let d = 0; d <= max; d++) { if (V.frames[i - d]?.p) return i - d; if (V.frames[i + d]?.p) return i + d; } return i; }
-function drawSkel(ctx, a, R, k, i, W, H, hi) {
+function drawSkel(ctx, a, R, k, i, W, H, hi, zs = 1) {
   i = perto(a.views[k], i); const f = a.views[k].frames[i]; if (!f?.p) return;
   const X = j => f.p[j * 3] * W, Y = j => f.p[j * 3 + 1] * H;
-  ctx.lineCap = 'round'; ctx.lineWidth = Math.max(3, W / 160);
+  ctx.lineCap = 'round'; ctx.lineWidth = Math.max(3, W / 160) / Math.sqrt(zs);
   for (const [p1, p2, col] of (k === 'lateral' ? segsLateral : segsFrontal)(a, R, i)) { ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(X(p1), Y(p1)); ctx.lineTo(X(p2), Y(p2)); ctx.stroke(); }
-  const rad = Math.max(4, W / 110);
-  for (const j of visiveis(R, k)) { ctx.beginPath(); ctx.arc(X(j), Y(j), hi === j ? rad * 1.6 : rad, 0, 7); if (hi === j) { ctx.strokeStyle = '#ffd400'; ctx.lineWidth = Math.max(2, W / 400); ctx.stroke(); } else { ctx.fillStyle = '#fff'; ctx.fill(); } }
+  const rad = Math.max(4, W / 110) / Math.sqrt(zs);
+  for (const j of visiveis(R, k)) { ctx.beginPath(); ctx.arc(X(j), Y(j), hi === j ? rad * 1.6 : rad, 0, 7); if (hi === j) { ctx.strokeStyle = '#ffd400'; ctx.lineWidth = Math.max(2, W / 400) / zs; ctx.stroke(); } else { ctx.fillStyle = '#fff'; ctx.fill(); } }
 }
 function videoSrc(a, k) { return S.sess[a.id]?.[k]?.url || null; }
 
@@ -1010,7 +1046,8 @@ function setupPlayer(a, R) {
   const ctx = ov.getContext('2d');
   let clock = 0, playing = false, last = 0;
   const useVid = !!src;
-  if (useVid) { vid.src = src; vid.style.visibility = S.soEsq ? 'hidden' : 'visible'; } else { vid.style.display = 'none'; ov.style.position = 'static'; }
+  const vis = () => { vid.style.visibility = S.soEsq || S.zoom ? 'hidden' : 'visible'; };
+  if (useVid) { vid.src = src; vis(); } else { vid.style.display = 'none'; ov.style.position = 'static'; }
   if (useVid) vid.onerror = () => { vid.style.display = 'none'; ov.style.position = 'static'; };
   const dur = V.dur;
   const tNow = () => useVid && vid.readyState >= 1 ? vid.currentTime : clock;
@@ -1022,9 +1059,7 @@ function setupPlayer(a, R) {
     if (playing && !useVid) { clock += (ts - last) / 1000 * (S.lento ? 0.5 : 1); if (clock > dur) { clock = dur; playing = false; btn.textContent = 'Reproduzir'; } }
     last = ts;
     const t = tNow(), i = clamp(Math.round(t / STEP), 0, V.frames.length - 1);
-    ctx.clearRect(0, 0, W, H);
-    if (!useVid || S.soEsq) fundo(ctx, W, H);
-    drawSkel(ctx, a, R, k, i, W, H);
+    pintar(ctx, a, R, k, i, W, H, null, useVid && vid.style.display !== 'none' ? vid : null);
     seek.value = String(r0(t / dur * 1000));
     loop = requestAnimationFrame(frame);
   }
@@ -1036,7 +1071,7 @@ function setupPlayer(a, R) {
   if (useVid) vid.onended = () => { btn.textContent = 'Reproduzir'; };
   seek.oninput = () => go(seek.value / 1000 * dur);
   const so = document.getElementById('soesq');
-  so.onchange = () => { S.soEsq = so.checked; if (useVid) vid.style.visibility = S.soEsq ? 'hidden' : 'visible'; };
+  so.onchange = () => { S.soEsq = so.checked; if (useVid) vis(); };
 }
 
 function setupFix(a, R) {
@@ -1048,19 +1083,21 @@ function setupFix(a, R) {
   const ctx = ov.getContext('2d');
   const src = videoSrc(a, k);
   let drag = null, hi = null;
-  const draw = () => { ctx.clearRect(0, 0, W, H); if (!src || S.soEsq) fundo(ctx, W, H); drawSkel(ctx, a, R, k, i, W, H, hi); };
+  let Z = Z1;
+  const draw = () => { Z = pintar(ctx, a, R, k, i, W, H, hi, src && vid.style.display !== 'none' ? vid : null); };
   if (src) { vid.src = src; vid.onloadeddata = () => { vid.currentTime = V.frames[i].t; }; vid.onseeked = draw; vid.onerror = () => { vid.style.display = 'none'; ov.style.position = 'static'; draw(); }; }
   else { vid.style.display = 'none'; ov.style.position = 'static'; }
-  if (src) vid.style.visibility = S.soEsq ? 'hidden' : 'visible';
-  draw();
+  const vis = () => { if (src) vid.style.visibility = S.soEsq || S.zoom ? 'hidden' : 'visible'; };
+  vis(); draw();
   const so = document.getElementById('soesq');
-  if (so) so.onchange = () => { S.soEsq = so.checked; if (src) vid.style.visibility = S.soEsq ? 'hidden' : 'visible'; draw(); };
-  const pos = e => { const b = ov.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height]; };
+  if (so) so.onchange = () => { S.soEsq = so.checked; vis(); draw(); };
+  // posição do dedo convertida para coordenadas do vídeo (desfaz o zoom)
+  const pos = e => { const b = ov.getBoundingClientRect(); const sx = (e.clientX - b.left) / b.width * W, sy = (e.clientY - b.top) / b.height * H; return [(Z.ox + sx / Z.s) / W, (Z.oy + sy / Z.s) / H]; };
   ov.onpointerdown = e => {
     const [x, y] = pos(e), f = V.frames[i]; if (!f.p) return;
     let best = -1, bd = 1e9;
     for (const j of visiveis(R, k)) { const d = Math.hypot((f.p[j * 3] - x) * W, (f.p[j * 3 + 1] - y) * H); if (d < bd) { bd = d; best = j; } }
-    if (bd > W / 12) return;
+    if (bd > W / 12 / Z.s) return;
     drag = { j: best, x0: f.p[best * 3], y0: f.p[best * 3 + 1] }; hi = best; ov.setPointerCapture(e.pointerId); draw(); lupa(drag.x0, drag.y0);
   };
   ov.onpointermove = e => { if (!drag) return; const [x, y] = pos(e), f = V.frames[i]; f.p[drag.j * 3] = clamp(x, 0, 1); f.p[drag.j * 3 + 1] = clamp(y, 0, 1); draw(); lupa(f.p[drag.j * 3], f.p[drag.j * 3 + 1]); document.getElementById('fixmsg').textContent = `Movendo: ${PNAME[drag.j]}`; };
@@ -1068,19 +1105,19 @@ function setupFix(a, R) {
   const lp = document.getElementById('lupa'), lctx = lp?.getContext('2d');
   function lupa(x, y) {
     if (!lp) return;
-    const b = ov.getBoundingClientRect(), C = 150, Z = 3, dpr = 2;
+    const b = ov.getBoundingClientRect(), C = 150, ZL = 3, dpr = 2;
     lp.width = lp.height = C * dpr; lp.style.display = 'block';
-    const half = C / Z / 2 * (W / b.width);          // meia janela da região, em pixels do vídeo
-    const cx = x * W, cy = y * H;
+    const half = C / ZL / 2 * (W / b.width);         // meia janela da região, em pixels da tela do vídeo
+    const cx = (x * W - Z.ox) * Z.s, cy = (y * H - Z.oy) * Z.s;   // ponto na tela (com zoom)
     lctx.save(); lctx.beginPath(); lctx.arc(C, C, C - 2, 0, 7); lctx.clip();
     lctx.fillStyle = '#0b0d0c'; lctx.fillRect(0, 0, C * dpr, C * dpr);
-    if (src && !S.soEsq && vid.videoWidth) { const fx = vid.videoWidth / W; lctx.drawImage(vid, (cx - half) * fx, (cy - half) * fx, 2 * half * fx, 2 * half * fx, 0, 0, C * dpr, C * dpr); }
+    if (src && !S.soEsq && Z === Z1 && vid.videoWidth) { const fx = vid.videoWidth / W; lctx.drawImage(vid, (cx - half) * fx, (cy - half) * fx, 2 * half * fx, 2 * half * fx, 0, 0, C * dpr, C * dpr); }
     lctx.drawImage(ov, cx - half, cy - half, 2 * half, 2 * half, 0, 0, C * dpr, C * dpr);
     lctx.strokeStyle = '#ffd400'; lctx.lineWidth = 2;
     lctx.beginPath(); lctx.moveTo(C, C - 26); lctx.lineTo(C, C - 8); lctx.moveTo(C, C + 8); lctx.lineTo(C, C + 26); lctx.moveTo(C - 26, C); lctx.lineTo(C - 8, C); lctx.moveTo(C + 8, C); lctx.lineTo(C + 26, C); lctx.stroke();
     lctx.restore();
     lctx.strokeStyle = '#fff'; lctx.lineWidth = 4; lctx.beginPath(); lctx.arc(C, C, C - 2, 0, 7); lctx.stroke();
-    const px = x * b.width, py = y * b.height;
+    const px = cx / W * b.width, py = cy / H * b.height;
     lp.style.left = clamp(px - C / 2, 0, b.width - C) + 'px';
     lp.style.top = (py - C - 40 >= 0 ? py - C - 40 : Math.min(py + 40, b.height - C)) + 'px';
   }
@@ -1100,11 +1137,72 @@ function setupFix(a, R) {
   };
 }
 
+// ---------- comparar repetições (modo esqueleto) ----------
+const CCOR = ['#4ea1ff', '#ff5fd2', '#ffffff'];
+function compSel(R, k) {
+  const n = rv(R, k).length;
+  S.compSel = (S.compSel || []).filter(i => i < n);
+  if (!S.compSel.length && n) S.compSel = n > 1 ? [0, n - 1] : [0];
+  return S.compSel;
+}
+// pontos do quadro mais baixo de cada repetição, alinhados pelo pé (lateral) ou pelo meio dos pés (frontal)
+function compPontos(a, R, k) {
+  const V = a.views[k], W = V.w, H = V.h, rr = rv(R, k), sd = R.lat?.side || 'l';
+  const anc = f => k === 'lateral' ? [f.p[P[sd + 'ank'] * 3] * W, f.p[P[sd + 'ank'] * 3 + 1] * H] : [(f.p[P.lank * 3] + f.p[P.rank * 3]) / 2 * W, (f.p[P.lank * 3 + 1] + f.p[P.rank * 3 + 1]) / 2 * H];
+  let base = null;
+  return compSel(R, k).map((ri, n) => {
+    const f = V.frames[perto(V, rr[ri].src.b)]; if (!f?.p) return null;
+    const [ax, ay] = anc(f); base ??= [ax, ay];
+    const pt = j => [f.p[j * 3] * W - ax + base[0], f.p[j * 3 + 1] * H - ay + base[1]];
+    return { ri, cor: CCOR[n], pt, rep: rr[ri] };
+  }).filter(Boolean);
+}
+function compMedidas(a, R, k, c) {
+  const sd = R.lat?.side || 'l', s = R[k === 'lateral' ? 'lat' : 'fro']?.scale || 0;
+  if (k === 'lateral') {
+    const g = n => c.pt(P[sd + n]), sh = g('sh'), hp = g('hip'), kn = g('kn'), an = g('ank');
+    return [['Dobra do joelho', r0(180 - angAt(hp, kn, an)) + '°'], ['Dobra do quadril', r0(180 - angAt(sh, hp, kn)) + '°'], ['Inclinação do tronco', r0(incl(hp, sh)) + '°'], ['Inclinação da tíbia', r0(incl(an, kn)) + '°'], ['Quadril em relação ao joelho', (() => { const d = r1((hp[1] - kn[1]) * s); return d >= 0 ? d + ' cm abaixo' : -d + ' cm acima'; })()], ['Nota da repetição', c.rep.nota ?? '–']];
+  }
+  const L = c.rep.src.L, Rr = c.rep.src.R, g = j => c.pt(j);
+  const jk = Math.abs(g(P.lkn)[0] - g(P.rkn)[0]), jt = Math.abs(g(P.lank)[0] - g(P.rank)[0]);
+  return [['Joelho E para dentro', L + ' cm'], ['Joelho D para dentro', Rr + ' cm'], ['Desvio do quadril', (c.rep.C[7]?.val ?? '–') + ' cm'], ['Abertura joelhos / tornozelos', jt ? r1(jk / jt) + 'x' : '–'], ['Nota da repetição', c.rep.nota ?? '–']];
+}
+function compHtml(a, R, k) {
+  const rr = rv(R, k); if (rr.length < 2) return `<p class="note">É preciso ao menos 2 repetições na vista ${k} para comparar.</p>`;
+  const sel = compSel(R, k), cs = compPontos(a, R, k);
+  const med = cs.map(c => compMedidas(a, R, k, c));
+  return `<p class="small" style="margin-top:10px">Escolha até 3 repetições. Cada uma aparece no seu ponto mais baixo, com uma cor, sobreposta e alinhada pelo ${k === 'lateral' ? 'tornozelo' : 'meio dos pés'}.</p>
+  <div class="reps">${rr.map(r => { const n = sel.indexOf(r.i); return `<button data-act="compsel" data-rep="${r.i}" aria-pressed="${n >= 0}" style="${n >= 0 ? `border:3px solid ${CCOR[n] === '#ffffff' ? '#151a16' : CCOR[n]}` : ''}">Rep ${r.i + 1} <span class="pill ${zc(r.nota)}">${r.nota ?? '–'}</span></button>`; }).join('')}</div>
+  <div class="stage" id="stage"><div class="frame"><canvas id="compcv"></canvas></div></div>
+  <div class="scroll"><table class="notas"><thead><tr><th>Medida no ponto mais baixo</th>${cs.map(c => `<th><span class="dot" style="background:${c.cor}"></span>Rep ${c.ri + 1}</th>`).join('')}</tr></thead><tbody>
+  ${(med[0] || []).map((m, j) => `<tr><td>${m[0]}</td>${med.map(x => `<td><b>${x[j][1]}</b></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+  <p class="small muted">As medidas são calculadas no quadro mostrado, com os pontos como estão (inclusive os corrigidos por você).</p>`;
+}
+function setupComp(a, R) {
+  const k = S.vista, V = a.views[k], cv = document.getElementById('compcv'); if (!cv) return;
+  const W = V.w, H = V.h; cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d'), cs = compPontos(a, R, k);
+  const sd = R.lat?.side || 'l';
+  const segs = k === 'lateral' ? [['sh', 'hip'], ['hip', 'kn'], ['kn', 'ank'], ['ank', 'ft']].map(([p, q]) => [P[sd + p], P[sd + q]]) : [[P.lhip, P.rhip], [P.lhip, P.lkn], [P.lkn, P.lank], [P.rhip, P.rkn], [P.rkn, P.rank], [P.lank, P.lft], [P.rank, P.rft]];
+  const js = visiveis(R, k), xs = [], ys = [];
+  for (const c of cs) for (const j of js) { const [x, y] = c.pt(j); xs.push(x); ys.push(y); }
+  const Z = S.zoom && xs.length ? enquadrar(Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys), W, H, 0.15) : Z1;
+  fundo(ctx, W, H, Z);
+  ctx.setTransform(Z.s, 0, 0, Z.s, -Z.ox * Z.s, -Z.oy * Z.s);
+  ctx.lineCap = 'round';
+  cs.forEach(c => {
+    ctx.strokeStyle = c.cor; ctx.fillStyle = c.cor; ctx.lineWidth = Math.max(3, W / 170) / Math.sqrt(Z.s); ctx.globalAlpha = 0.9;
+    for (const [p, q] of segs) { const [x1, y1] = c.pt(p), [x2, y2] = c.pt(q); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+    for (const j of js) { const [x, y] = c.pt(j); ctx.beginPath(); ctx.arc(x, y, Math.max(4, W / 120) / Math.sqrt(Z.s), 0, 7); ctx.fill(); }
+  });
+  ctx.globalAlpha = 1; ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
 function after() {
   if (loop) { cancelAnimationFrame(loop); loop = null; }
   if (S.view === 'analise' && S.cur && S.mode !== 'aluno') {
     const R = analyze(S.cur);
-    if (document.getElementById('ov')) (S.fix ? setupFix : setupPlayer)(S.cur, R);
+    if (S.comp) setupComp(S.cur, R);
+    else if (document.getElementById('ov')) (S.fix ? setupFix : setupPlayer)(S.cur, R);
   }
 }
 
@@ -1124,7 +1222,7 @@ app.addEventListener('click', async e => {
   else if (act === 'modo') { S.mode = S.mode === 'aluno' ? 'prof' : 'aluno'; S.msg = null; try { localStorage.setItem('agach-modo', S.mode); } catch (e) {} S.view = 'home'; render(); }
   else if (act === 'abrir') { const doc = S.analises[b.dataset.id]; if (!doc) return; S.cur = carregar(doc); await videosDe(S.cur); S.desatualizada = false;
     if (SY.senha && ['lateral', 'frontal'].some(k => S.cur.views?.[k] && !S.sess[S.cur.id]?.[k])) { b.textContent = 'Baixando vídeos…'; b.disabled = true; await baixarVideos(S.cur); }
-    S.msg = null; S.view = 'analise'; S.etapa = null; S.fix = false; S.faltou = null; S.relQual = 'prof'; S.rep = 0; S.vista = null; render(); }
+    S.msg = null; S.view = 'analise'; S.etapa = null; S.fix = false; S.comp = false; S.compSel = null; S.faltou = null; S.relQual = 'prof'; S.rep = 0; S.vista = null; render(); }
   else if (act === 'reenviar') { S.cur = carregar(S.analises[b.dataset.id]); await videosDe(S.cur); S.view = 'enviar'; render(); }
   else if (act === 'enviar') {
     const a = S.cur, files = [pacote(a, 'envio')];
@@ -1138,7 +1236,7 @@ app.addEventListener('click', async e => {
     S.msg = r === 'ok' ? 'Relatório enviado. O aluno importa o arquivo no modo aluno.' : r === 'baixado' ? 'Arquivo baixado; envie ao aluno pelo WhatsApp como documento.' : 'Envio cancelado.';
     render();
   }
-  else if (act === 'etapa') { S.etapa = Number(b.dataset.i); S.faltou = null; S.fix = false; render(); scrollTo(0, 0); }
+  else if (act === 'etapa') { S.etapa = Number(b.dataset.i); S.faltou = null; S.fix = false; S.comp = false; render(); scrollTo(0, 0); }
   else if (act === 'confirmar') {
     const a = S.cur, k = b.dataset.k, R = analyze(a);
     lerPlano();
@@ -1156,7 +1254,10 @@ app.addEventListener('click', async e => {
     S.msg = r === 'ok' ? 'Arquivos enviados. No outro aparelho, use Importar arquivo e selecione o .json e os vídeos juntos.' : r === 'baixado' ? 'Arquivos baixados. No outro aparelho, use Importar arquivo e selecione o .json e os vídeos juntos.' : 'Cancelado.';
     render();
   }
-  else if (act === 'fix') { S.fix = !S.fix; render(); }
+  else if (act === 'fix') { S.fix = !S.fix; S.comp = false; render(); }
+  else if (act === 'zoom') { S.zoom = !S.zoom; render(); }
+  else if (act === 'comp') { S.comp = !S.comp; S.fix = false; render(); }
+  else if (act === 'compsel') { const i = Number(b.dataset.rep), sel = S.compSel || []; S.compSel = sel.includes(i) ? sel.filter(x => x !== i) : [...sel, i].slice(-3); if (!S.compSel.length) S.compSel = [i]; render(); }
   else if (act === 'relqual') { S.relQual = b.dataset.q; render(); }
   else if (act === 'pdf') {
     const out = document.getElementById('pdfmsg'), a = S.cur;
@@ -1165,7 +1266,7 @@ app.addEventListener('click', async e => {
     catch (err) { if (out) out.textContent = 'Não foi possível gerar o PDF: ' + (err?.message || err); }
     b.disabled = false;
   }
-  else if (act === 'vista') { S.vista = b.dataset.v; S.rep = 0; render(); }
+  else if (act === 'vista') { S.vista = b.dataset.v; S.rep = 0; S.compSel = null; render(); }
   else if (act === 'rep') { S.rep = Number(b.dataset.rep); render(); }
   else if (act === 'lento') { S.lento = !S.lento; render(); }
   else if (act === 'concluir') concluir();
@@ -1232,7 +1333,7 @@ async function concluir() {
   await salvar(a);
   S.draft = null; S.msg = null; S.cur = a;
   if (S.mode === 'aluno') { S.view = 'enviar'; render(); return; }
-  S.view = 'analise'; S.etapa = null; S.fix = false; S.faltou = null; S.relQual = 'prof'; S.rep = 0; S.vista = null; render();
+  S.view = 'analise'; S.etapa = null; S.fix = false; S.comp = false; S.compSel = null; S.faltou = null; S.relQual = 'prof'; S.rep = 0; S.vista = null; render();
 }
 function alertBox(msg) { const p = document.createElement('p'); p.className = 'note'; p.textContent = msg; app.prepend(p); }
 
